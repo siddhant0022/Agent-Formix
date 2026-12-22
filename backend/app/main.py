@@ -1,14 +1,24 @@
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import ValidationError
 import re
 
-from . import resume_manager
+from . import application_manager, resume_manager
 from .config import BACKEND_HOST, BACKEND_PORT, GEMINI_API_KEY, MAX_RESUME_BYTES, RESUMES_DIR
-from .graph import fill_graph
+from .graph import fill_graph, regenerate_field_answer
 from .jd_matcher import select_resume_with_score
-from .models import PlanRequest, PlanResponse, ResumeListResponse, ResumeSummary, ScreeningPreferences
+from .models import (
+    ApplicationCreate,
+    ApplicationRecord,
+    PlanRequest,
+    PlanResponse,
+    PlannedAction,
+    RegenerateFieldRequest,
+    ResumeListResponse,
+    ResumeSummary,
+    ScreeningPreferences,
+)
 
 app = FastAPI(
     title="AI Form-Filling Agent",
@@ -75,6 +85,62 @@ def update_preferences(preferences: ScreeningPreferences) -> ScreeningPreference
         return resume_manager.save_screening_preferences(preferences)
     except (OSError, RuntimeError) as error:
         raise HTTPException(status_code=500, detail=f"Unable to save preferences: {error}") from error
+
+
+@app.get("/api/applications", response_model=list[ApplicationRecord])
+def get_applications() -> list[ApplicationRecord]:
+    try:
+        return application_manager.list_applications()
+    except RuntimeError as error:
+        raise HTTPException(status_code=500, detail=str(error)) from error
+
+
+@app.get("/api/applications/export.csv")
+def export_applications() -> Response:
+    try:
+        csv_content = application_manager.export_applications_csv(
+            application_manager.list_applications()
+        )
+    except RuntimeError as error:
+        raise HTTPException(status_code=500, detail=str(error)) from error
+    return Response(
+        content=csv_content,
+        media_type="text/csv",
+        headers={"Content-Disposition": 'attachment; filename="applications.csv"'},
+    )
+
+
+@app.post("/api/applications", response_model=ApplicationRecord, status_code=201)
+def create_application(application: ApplicationCreate) -> ApplicationRecord:
+    try:
+        return application_manager.add_application(application)
+    except RuntimeError as error:
+        raise HTTPException(status_code=500, detail=str(error)) from error
+
+
+@app.post("/api/regenerate-field", response_model=PlannedAction)
+def regenerate_field(request: RegenerateFieldRequest) -> PlannedAction:
+    if not GEMINI_API_KEY:
+        raise HTTPException(status_code=503, detail="Gemini is not configured.")
+    try:
+        selected = resume_manager.get_resume(request.resume_id)
+        _, master_facts = resume_manager.list_resumes()
+        profile = selected.model_copy(
+            update={"facts": {**selected.facts, **master_facts}}
+        )
+        return regenerate_field_answer(
+            profile,
+            request.field,
+            request.job_description,
+            resume_manager.get_screening_preferences().model_dump(),
+            request.previous_answer,
+        )
+    except KeyError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    except Exception as error:
+        raise HTTPException(status_code=502, detail=f"Answer regeneration failed: {error}") from error
 
 
 @app.post("/api/resumes", response_model=ResumeListResponse)

@@ -14,6 +14,8 @@ const messageEl = document.getElementById("message");
 const results = document.getElementById("results");
 const resultsBody = document.getElementById("results-body");
 const preferencesMessage = document.getElementById("preferences-message");
+const historyList = document.getElementById("history-list");
+const historyMessage = document.getElementById("history-message");
 const preferenceFields = {
   open_to_relocate: "pref-relocate",
   willing_to_travel: "pref-travel",
@@ -24,10 +26,16 @@ const preferenceFields = {
   english_proficiency_rating_out_of_10: "pref-english-10",
   english_proficiency_text: "pref-english-text",
   availability_to_join: "pref-availability",
+  notice_period: "pref-notice-period",
   legally_authorized_to_work: "pref-authorized",
   require_visa_sponsorship: "pref-visa",
   night_shift: "pref-night-shift",
   expected_role: "pref-role",
+  tenth_percentage: "pref-tenth",
+  twelfth_percentage: "pref-twelfth",
+  cgpa: "pref-cgpa",
+  graduation_month_year: "pref-graduation",
+  current_ctc: "pref-current-ctc",
   expected_ctc: "pref-ctc",
   github_url: "pref-github-url",
   linkedin_url: "pref-linkedin-url",
@@ -126,6 +134,92 @@ function renderResumes() {
     card.append(main, actions);
     resumesList.append(card);
   });
+}
+
+function renderHistory(applications) {
+  historyList.replaceChildren();
+  if (!applications.length) {
+    const empty = document.createElement("p");
+    empty.className = "history-empty";
+    empty.textContent = "Filled applications will appear here.";
+    historyList.append(empty);
+    return;
+  }
+  applications.forEach((application, index) => {
+    const card = document.createElement("article");
+    card.className = "history-card";
+    card.style.setProperty("--card-index", index);
+    const heading = document.createElement("h3");
+    heading.textContent = `${application.company} · ${application.role}`;
+    const meta = document.createElement("p");
+    meta.className = "history-meta";
+    const timestamp = new Date(application.timestamp);
+    const dateText = Number.isNaN(timestamp.getTime()) ? application.timestamp : timestamp.toLocaleString();
+    meta.textContent = `${dateText} · ${application.selected_resume}`;
+    const link = document.createElement("a");
+    link.href = application.url;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    link.className = "history-meta";
+    link.textContent = application.url;
+    const counts = document.createElement("p");
+    counts.className = "history-counts";
+    counts.textContent = `${application.filled_count} filled · ${application.needs_review_count} to review`;
+    card.append(heading, meta, link, counts);
+
+    if (application.generated_qa?.length) {
+      const details = document.createElement("details");
+      details.className = "history-qa";
+      const summary = document.createElement("summary");
+      summary.textContent = `Generated Q&A · ${application.generated_qa.length}`;
+      details.append(summary);
+      for (const item of application.generated_qa) {
+        const answer = document.createElement("div");
+        answer.className = "history-answer";
+        const question = document.createElement("strong");
+        question.textContent = item.question;
+        const response = document.createElement("p");
+        response.textContent = item.answer;
+        answer.append(question, response);
+        details.append(answer);
+      }
+      card.append(details);
+    }
+    historyList.append(card);
+  });
+}
+
+async function loadHistory() {
+  historyMessage.textContent = "Loading application history…";
+  historyMessage.classList.remove("error");
+  const response = await fetch(`${backend}/api/applications`);
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.detail || `Could not load history (${response.status}).`);
+  renderHistory(data);
+  historyMessage.textContent = "";
+}
+
+async function downloadHistoryCsv() {
+  const button = document.getElementById("download-history-csv");
+  button.disabled = true;
+  try {
+    const response = await fetch(`${backend}/api/applications/export.csv`);
+    if (!response.ok) {
+      const error = await response.json();
+      throw new Error(error.detail || `CSV export failed (${response.status}).`);
+    }
+    const url = URL.createObjectURL(await response.blob());
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = "applications.csv";
+    anchor.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  } catch (error) {
+    historyMessage.textContent = error.message;
+    historyMessage.classList.add("error");
+  } finally {
+    button.disabled = false;
+  }
 }
 
 async function loadResumes() {
@@ -380,13 +474,18 @@ async function savePreferences(event) {
 }
 
 function setActiveTab(tabName) {
-  const resumesTab = tabName === "resumes";
-  document.getElementById("tab-resumes").classList.toggle("is-active", resumesTab);
-  document.getElementById("tab-resumes").setAttribute("aria-selected", String(resumesTab));
-  document.getElementById("tab-preferences").classList.toggle("is-active", !resumesTab);
-  document.getElementById("tab-preferences").setAttribute("aria-selected", String(!resumesTab));
-  document.getElementById("pane-resumes").hidden = !resumesTab;
-  document.getElementById("pane-preferences").hidden = resumesTab;
+  for (const name of ["resumes", "preferences", "history"]) {
+    const active = name === tabName;
+    document.getElementById(`tab-${name}`).classList.toggle("is-active", active);
+    document.getElementById(`tab-${name}`).setAttribute("aria-selected", String(active));
+    document.getElementById(`pane-${name}`).hidden = !active;
+  }
+  if (tabName === "history") {
+    loadHistory().catch((error) => {
+      historyMessage.textContent = error.message;
+      historyMessage.classList.add("error");
+    });
+  }
 }
 
 resumeSelect.addEventListener("change", () => setSelectedResume(resumeSelect.value));
@@ -416,6 +515,8 @@ dropZone.addEventListener("drop", (event) => uploadResume(event.dataTransfer?.fi
 document.getElementById("preferences-form").addEventListener("submit", savePreferences);
 document.getElementById("tab-resumes").addEventListener("click", () => setActiveTab("resumes"));
 document.getElementById("tab-preferences").addEventListener("click", () => setActiveTab("preferences"));
+document.getElementById("tab-history").addEventListener("click", () => setActiveTab("history"));
+document.getElementById("download-history-csv").addEventListener("click", downloadHistoryCsv);
 document.getElementById("results-toggle").addEventListener("click", (event) => {
   const collapsed = results.classList.toggle("is-collapsed");
   resultsBody.hidden = collapsed;

@@ -15,6 +15,25 @@ function isResumeUpload(field) {
 }
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (message.type === "REGENERATE_FIELD") {
+    (async () => {
+      if (!sender.tab?.id) throw new Error("The originating form tab is no longer available.");
+      const response = await fetch(`${BACKEND}/api/regenerate-field`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          resume_id: message.resumeId,
+          field: message.field,
+          job_description: message.jobDescription || "",
+          previous_answer: message.previousAnswer || "",
+        }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.detail || `Regeneration failed (${response.status}).`);
+      sendResponse({ ok: true, action: result });
+    })().catch((error) => sendResponse({ ok: false, error: error.message }));
+    return true;
+  }
   if (message.type !== "FILL_CURRENT_FORM") return false;
 
   (async () => {
@@ -99,6 +118,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       actions: actionsToApply.map((action) =>
         action.action_type === "file" ? { ...action, resumeFile } : action
       ),
+      context: {
+        fields: extracted.fields,
+        resumeId: plan.selected_resume_id,
+        jobDescription: extracted.jobDescription,
+      },
     });
     if (filled?.error) throw new Error(`Form filling failed: ${filled.error}`);
     const planned = new Map(actionsToApply.map((action) => [action.field_id, action]));
@@ -118,6 +142,48 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         action_type: action?.action_type || "fill",
       }];
     });
+    const warnings = [...(plan.warnings || [])];
+    let historyRecordId = null;
+    if (filled.filled > 0) {
+      const fieldsById = new Map(extracted.fields.map((field) => [field.id, field]));
+      const generatedQa = actions.flatMap((action) => {
+        const field = fieldsById.get(action.field_id);
+        const narrativeField = field && (
+          field.type === "textarea" || field.type === "contenteditable" ||
+          Number(field.max_chars || field.max_length) >= 300
+        );
+        if (!action.applied || !narrativeField ||
+            !String(action.source || "").toLowerCase().includes("gemini") ||
+            typeof action.value !== "string") return [];
+        return [{ question: action.label, answer: action.value }];
+      });
+      const needsReviewCount = actions.filter((action) =>
+        action.needs_review || action.manualUpload ||
+        action.action_type === "needs_user_input" ||
+        (action.action_type === "file" && !action.applied)
+      ).length;
+      try {
+        const historyResponse = await fetch(`${BACKEND}/api/applications`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            company: extracted.company || new URL(tab.url).hostname,
+            role: extracted.role || extracted.pageTitle || tab.title || "Unknown role",
+            url: tab.url,
+            selected_resume: plan.selected_resume_filename,
+            filled_count: filled.filled,
+            needs_review_count: needsReviewCount,
+            generated_qa: generatedQa,
+          }),
+        });
+        const history = await historyResponse.json();
+        if (!historyResponse.ok) throw new Error(history.detail || `History save failed (${historyResponse.status}).`);
+        historyRecordId = history.id;
+      } catch (error) {
+        warnings.push(`Application history was not saved: ${error.message}`);
+      }
+    }
+
     const result = {
       ok: true,
       tabId: tab.id,
@@ -128,7 +194,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       resumeName: plan.selected_resume_name,
       selectedResumeId: plan.selected_resume_id,
       selectedResumeScore: plan.selected_resume_score,
-      warnings: plan.warnings,
+      warnings,
+      historyRecordId,
       hasFileUpload: extracted.hasFileUpload,
       manualUploadIds: filled.manualUploadIds,
       savedAt: Date.now(),

@@ -21,7 +21,7 @@ def _read_store() -> dict[str, Any]:
         raise RuntimeError(f"Unable to read resume profile store: {error}") from error
     data.setdefault("resumes", {})
     data.setdefault("master_facts", {})
-    data.setdefault("screening_defaults", ScreeningPreferences().model_dump())
+    data.setdefault("screening_defaults", {})
     return data
 
 
@@ -31,13 +31,23 @@ def _write_store(data: dict[str, Any]) -> None:
     temporary.replace(PROFILES_FILE)
 
 
+def _preferences_from_store(store: dict[str, Any]) -> ScreeningPreferences:
+    saved: dict[str, Any] = {}
+    master_facts = store.get("master_facts")
+    if isinstance(master_facts, dict) and isinstance(master_facts.get("canonical_details"), dict):
+        saved.update(master_facts["canonical_details"])
+    for key in ("preferences", "canonical_details", "screening_defaults"):
+        values = store.get(key)
+        if isinstance(values, dict):
+            saved.update(values)
+    return ScreeningPreferences.model_validate(
+        {**ScreeningPreferences().model_dump(), **saved}
+    )
+
+
 def initialize_profile_store() -> None:
     store = _read_store()
-    defaults = ScreeningPreferences().model_dump()
-    saved = store.get("screening_defaults")
-    if not isinstance(saved, dict):
-        saved = {}
-    merged = ScreeningPreferences.model_validate({**defaults, **saved}).model_dump()
+    merged = _preferences_from_store(store).model_dump()
     changed = merged != store.get("screening_defaults")
     store["screening_defaults"] = merged
     for resume_id, resume in store["resumes"].items():
@@ -60,7 +70,7 @@ def initialize_profile_store() -> None:
 
 def get_screening_preferences() -> ScreeningPreferences:
     store = _read_store()
-    return ScreeningPreferences.model_validate(store["screening_defaults"])
+    return _preferences_from_store(store)
 
 
 def save_screening_preferences(preferences: ScreeningPreferences) -> ScreeningPreferences:

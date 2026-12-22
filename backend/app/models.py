@@ -1,6 +1,6 @@
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 class FormField(BaseModel):
@@ -13,12 +13,16 @@ class FormField(BaseModel):
     multiple: bool = False
     value: str | bool | list[str] | None = None
     placeholder: str | None = None
+    description: str = Field(default="", max_length=2000)
     max_length: int | None = Field(default=None, ge=1)
+    max_chars: int | None = Field(default=None, ge=1)
+    max_words: int | None = Field(default=None, ge=1)
 
 
 class PlannedAction(BaseModel):
     field_id: str
     value: Any = None
+    values: list[str] | None = None
     action_type: Literal["fill", "file", "manual_upload", "needs_user_input"] = "fill"
     confidence: float = Field(ge=0, le=1)
     source: str = "resume"
@@ -37,10 +41,16 @@ class ScreeningPreferences(BaseModel):
     english_proficiency_rating_out_of_10: str | None = "10"
     english_proficiency_text: str | None = "Fluent / Native-level"
     availability_to_join: str | None = "Immediate"
+    notice_period: str | None = None
     legally_authorized_to_work: Literal["Yes", "No"] | None = "Yes"
     require_visa_sponsorship: Literal["Yes", "No"] | None = "No"
     night_shift: Literal["Yes", "No"] | None = None
     expected_role: str | None = None
+    tenth_percentage: str | None = None
+    twelfth_percentage: str | None = None
+    cgpa: str | None = None
+    graduation_month_year: str | None = None
+    current_ctc: str | None = None
     expected_ctc: str | None = None
     github_url: str | None = None
     linkedin_url: str | None = None
@@ -49,6 +59,19 @@ class ScreeningPreferences(BaseModel):
     preferred_locations: list[str] = Field(
         default_factory=lambda: ["Noida / Delhi NCR", "Remote"]
     )
+
+    @field_validator("tech_stack", "preferred_locations", mode="before")
+    @classmethod
+    def normalize_preference_lists(cls, value: Any) -> list[str]:
+        if value is None:
+            return []
+        if isinstance(value, str):
+            return [
+                item.strip()
+                for item in value.replace("\n", ",").replace("|", ",").split(",")
+                if item.strip()
+            ]
+        return value
 
 
 class ResumeProfile(BaseModel):
@@ -75,6 +98,13 @@ class PlanRequest(BaseModel):
     resume_id: str | None = None
 
 
+class RegenerateFieldRequest(BaseModel):
+    resume_id: str
+    field: FormField
+    job_description: str = Field(default="", max_length=12000)
+    previous_answer: str = Field(default="", max_length=5000)
+
+
 class PlanResponse(BaseModel):
     selected_resume_id: str
     selected_resume_name: str
@@ -97,6 +127,26 @@ class LLMAction(BaseModel):
 
 class LLMPlan(BaseModel):
     actions: list[LLMAction] = Field(default_factory=list)
+
+
+class GeneratedQA(BaseModel):
+    question: str = Field(min_length=1, max_length=500)
+    answer: str = Field(min_length=1, max_length=5000)
+
+
+class ApplicationCreate(BaseModel):
+    company: str = Field(min_length=1, max_length=200)
+    role: str = Field(min_length=1, max_length=300)
+    url: str = Field(min_length=1, max_length=2048)
+    selected_resume: str = Field(min_length=1, max_length=255)
+    filled_count: int = Field(ge=0, le=200)
+    needs_review_count: int = Field(ge=0, le=200)
+    generated_qa: list[GeneratedQA] = Field(default_factory=list, max_length=50)
+
+
+class ApplicationRecord(ApplicationCreate):
+    id: str
+    timestamp: str
 
 
 class FieldCategory(BaseModel):

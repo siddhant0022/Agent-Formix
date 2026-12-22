@@ -20,6 +20,7 @@
       <nav class="tabs" role="tablist" aria-label="Extension settings">
         <button id="tab-resumes" class="tab is-active" role="tab" aria-selected="true" aria-controls="pane-resumes" type="button">Resumes</button>
         <button id="tab-preferences" class="tab" role="tab" aria-selected="false" aria-controls="pane-preferences" type="button">Quick preferences</button>
+        <button id="tab-history" class="tab" role="tab" aria-selected="false" aria-controls="pane-history" type="button">History</button>
       </nav>
 
       <section id="pane-resumes" class="tab-pane" role="tabpanel" aria-labelledby="tab-resumes">
@@ -125,8 +126,11 @@
             <label class="full-width">English proficiency · text/dropdown
               <input id="pref-english-text" name="english_proficiency_text" type="text" maxlength="120" value="Fluent / Native-level">
             </label>
-            <label class="full-width">Availability to join / notice period
+            <label class="full-width">Availability to join
               <input id="pref-availability" name="availability_to_join" type="text" maxlength="120" value="Immediate">
+            </label>
+            <label class="full-width">Notice period <span class="optional">optional</span>
+              <input id="pref-notice-period" name="notice_period" type="text" maxlength="120">
             </label>
             <label>Authorized to work
               <select id="pref-authorized" name="legally_authorized_to_work"><option>Yes</option><option>No</option></select>
@@ -141,6 +145,21 @@
             </label>
             <label class="full-width">Expected role <span class="optional">optional</span>
               <input id="pref-role" name="expected_role" type="text" maxlength="160">
+            </label>
+            <label>10th percentage <span class="optional">optional</span>
+              <input id="pref-tenth" name="tenth_percentage" type="text" maxlength="40">
+            </label>
+            <label>12th percentage <span class="optional">optional</span>
+              <input id="pref-twelfth" name="twelfth_percentage" type="text" maxlength="40">
+            </label>
+            <label>CGPA <span class="optional">optional</span>
+              <input id="pref-cgpa" name="cgpa" type="text" maxlength="40">
+            </label>
+            <label>Graduation month/year <span class="optional">optional</span>
+              <input id="pref-graduation" name="graduation_month_year" type="text" maxlength="80" placeholder="June 2027">
+            </label>
+            <label>Current CTC <span class="optional">optional</span>
+              <input id="pref-current-ctc" name="current_ctc" type="text" maxlength="120">
             </label>
             <label class="full-width">Expected CTC <span class="optional">optional</span>
               <input id="pref-ctc" name="expected_ctc" type="text" maxlength="120">
@@ -175,6 +194,17 @@
           <button id="save-preferences" class="secondary-button" type="submit">Save preferences</button>
         </form>
         <p id="preferences-message" class="message" role="status" aria-live="polite"></p>
+      </section>
+      <section id="pane-history" class="tab-pane" role="tabpanel" aria-labelledby="tab-history" hidden>
+        <div class="section-heading">
+          <div>
+            <span class="eyebrow">YOUR APPLICATIONS</span>
+            <h2>Application history</h2>
+          </div>
+          <button id="download-history-csv" class="mini-button" type="button">Download CSV</button>
+        </div>
+        <p id="history-message" class="message" role="status" aria-live="polite"></p>
+        <div id="history-list" class="history-list" aria-live="polite"></div>
       </section>
       <footer class="app-footer"><span class="footer-dot"></span>Stored locally · Gemini requests may be sent to Google</footer>
     </main>

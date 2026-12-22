@@ -25,9 +25,8 @@
     const labelledBy = (element.getAttribute("aria-labelledby") || "")
       .split(/\s+/).map((id) => root.getElementById?.(id)?.innerText?.trim()).filter(Boolean);
     const nearby = element.closest("label")?.innerText?.trim();
-    const question = element.closest(
-      "[role='listitem'], [role='group'], [role='list'], fieldset"
-    ) || element;
+    const question = element.closest("[role='listitem']") ||
+      element.closest("[role='group'], [role='list'], fieldset") || element;
     const heading = question.querySelector?.("[role='heading'], legend")?.innerText?.trim();
     const questionLabelledBy = (question.getAttribute?.("aria-labelledby") || "")
       .split(/\s+/).map((id) => root.getElementById?.(id)?.innerText?.trim()).filter(Boolean);
@@ -54,6 +53,37 @@
     return labels[0] || labelledBy.join(" ") || nearby ||
       element.getAttribute("aria-label") || element.getAttribute("placeholder") ||
       element.getAttribute("name") || element.getAttribute("id") || "Unlabelled field";
+  }
+
+  function fieldDescription(element) {
+    const root = element.getRootNode();
+    const question = element.closest("[role='listitem']") ||
+      element.closest("[role='group'], fieldset, [class*='form-group' i]") || element.parentElement;
+    const describedBy = (element.getAttribute("aria-describedby") || "")
+      .split(/\s+/).map((id) => root.getElementById?.(id)?.innerText?.trim()).filter(Boolean);
+    const hints = question
+      ? [...question.querySelectorAll(
+        "[role='note'], [class*='description' i], [class*='helper' i], [class*='hint' i]"
+      )].map((hint) => hint.innerText?.trim()).filter(Boolean)
+      : [];
+    return [...new Set([...describedBy, element.getAttribute("aria-description"), ...hints]
+      .filter(Boolean))].join(" ").slice(0, 2000);
+  }
+
+  function fieldLimits(element, label, description) {
+    const text = `${label} ${description}`;
+    const charHints = [...text.matchAll(
+      /\b(?:max(?:imum)?|up\s+to|no\s+more\s+than|limit\s+of)\s*(\d{1,5})\s*(?:characters?|chars?)\b|\b(?:character|char)\s+limit(?:\s+of)?\s*(\d{1,5})\b|\b(\d{1,5})\s*(?:characters?|chars?)\s+(?:or\s+less|maximum|max)\b/gi
+    )].map((match) => Number(match[1] || match[2] || match[3]));
+    const wordHints = [...text.matchAll(
+      /\b(?:max(?:imum)?|up\s+to|no\s+more\s+than|limit\s+of)\s*(\d{1,4})\s+words?\b|\bword\s+limit(?:\s+of)?\s*(\d{1,4})\b|\b(\d{1,4})\s+words?\s+(?:or\s+less|maximum|max)\b/gi
+    )].map((match) => Number(match[1] || match[2] || match[3]));
+    const nativeMax = Number(element.maxLength) > 0 ? Number(element.maxLength) : null;
+    const maxChars = [...charHints, nativeMax].filter((value) => Number.isInteger(value) && value > 0);
+    return {
+      max_chars: maxChars.length ? Math.min(...maxChars) : null,
+      max_words: wordHints.length ? Math.min(...wordHints) : null,
+    };
   }
 
   function optionLabel(element) {
@@ -93,11 +123,10 @@
     const normalizedLabel = normalizeOption(label);
     const normalizedDesired = normalizeOption(desired);
     if (!normalizedLabel || !normalizedDesired) return false;
-    if (normalizedLabel === normalizedDesired ||
-        normalizedLabel.includes(normalizedDesired) ||
-        normalizedDesired.includes(normalizedLabel)) return true;
     const labelTokens = new Set(normalizedLabel.split(/\s+/));
-    return normalizedDesired.split(/\s+/).some((token) =>
+    const desiredTokens = normalizedDesired.split(/\s+/);
+    if (normalizedLabel === normalizedDesired) return true;
+    return desiredTokens.some((token) =>
       token.length > 1 && labelTokens.has(token)
     );
   }
@@ -149,10 +178,19 @@
         });
       }
 
-      for (const group of root.querySelectorAll("[role='group'], [role='list']")) {
+      for (const group of root.querySelectorAll(
+        "[role='group'], [role='listitem'], [role='list'], fieldset"
+      )) {
         const options = [...group.querySelectorAll("[role='checkbox'], input[type='checkbox']")];
         if (!options.length || !visible(group)) continue;
-        if (options.every((option) => groupedControls.has(option))) continue;
+        const nestedQuestionHasOptions = [...group.querySelectorAll(
+          "[role='group'], [role='listitem'], fieldset"
+        )].some((nested) =>
+          nested !== group && nested.querySelector(
+            "[role='checkbox'], input[type='checkbox']"
+          )
+        );
+        if (nestedQuestionHasOptions || options.some((option) => groupedControls.has(option))) continue;
         const id = `ff-${index++}`;
         group.setAttribute(agentIdAttribute, id);
         for (const option of options) groupedControls.add(option);
@@ -232,7 +270,9 @@
         if (groupedControls.has(element) || (type !== "file" && !visible(element)) ||
             element.disabled || element.readOnly) continue;
         const role = element.getAttribute("role");
-        const fieldType = role === "radio" ? "radio" : role === "checkbox" ? "checkbox" : type;
+        const fieldType = role === "radio" ? "radio" :
+          role === "checkbox" ? "checkbox" :
+            role === "combobox" ? "select" : type;
         if (["hidden", "submit", "button", "reset", "password", "image"].includes(type)) continue;
         const radioFieldset = fieldType === "radio" ? element.closest("fieldset") : null;
         if (fieldType === "radio" && (element.name || radioFieldset)) {
@@ -253,11 +293,17 @@
           ? [...element.options].map((option) => option.label || option.value).filter(Boolean)
           : fieldType === "radio"
             ? radioPeers.map(optionLabel).filter(Boolean)
+            : role === "combobox"
+              ? visibleDropdownOptions(collectRoots(document)).map(({ label }) => label)
             : [];
+        const label = fieldLabel(element);
+        const description = fieldDescription(element);
+        const limits = fieldLimits(element, label, description);
         fields.push({
           id,
-          label: fieldLabel(element),
-          type: ["checkbox", "radio"].includes(fieldType) ? fieldType :
+          label,
+          type: role === "combobox" ? "select" :
+            ["checkbox", "radio"].includes(fieldType) ? fieldType :
             element.isContentEditable || element.getAttribute("role") === "textbox"
               ? "contenteditable" : type,
           required: Boolean(element.required || element.getAttribute("aria-required") === "true"),
@@ -265,6 +311,8 @@
           already_filled: fieldType === "radio" ? radioPeers.some(isFilled) : isFilled(element),
           placeholder: element.getAttribute("placeholder"),
           max_length: Number(element.maxLength) > 0 ? Number(element.maxLength) : null,
+          description,
+          ...limits,
         });
       }
     }
@@ -287,6 +335,14 @@
     return (marker >= 0 ? body.slice(marker) : body).slice(0, 12000);
   }
 
+  function extractApplicationMetadata() {
+    const company = document.querySelector("meta[property='og:site_name']")?.content?.trim() ||
+      location.hostname.replace(/^www\./, "");
+    const role = document.querySelector("main h1, [role='main'] h1, h1")?.innerText?.trim() ||
+      document.title.trim() || "Unknown role";
+    return { company, role };
+  }
+
   function setNativeValue(element, value) {
     const prototype = element.tagName === "TEXTAREA"
       ? HTMLTextAreaElement.prototype
@@ -301,17 +357,74 @@
   }
 
   function checkboxElements(element) {
-    return [...element.querySelectorAll("[role='checkbox'], input[type='checkbox']")];
+    return [...new Set(collectRoots(element).flatMap((root) =>
+      [...root.querySelectorAll("[role='checkbox'], input[type='checkbox']")]
+    ))];
   }
 
-  function choiceValues(value) {
-    const values = Array.isArray(value) ? value : [value];
-    return values.flatMap((item) =>
-      typeof item === "string" ? item.split(/[,|\n]/) : [item]
-    ).map((item) => String(item).trim()).filter(Boolean);
+  function choiceValues(value, values) {
+    if (Array.isArray(values)) return values.map(String).map((item) => item.trim()).filter(Boolean);
+    if (Array.isArray(value)) return value.map(String).map((item) => item.trim()).filter(Boolean);
+    if (typeof value !== "string") return [];
+    const trimmed = value.trim();
+    if (trimmed.startsWith("[")) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (Array.isArray(parsed)) {
+          return parsed.map(String).map((item) => item.trim()).filter(Boolean);
+        }
+      } catch {
+        // Continue with the legacy delimited-string format.
+      }
+    }
+    return trimmed.split(/[,|\n]/).map((item) => item.trim()).filter(Boolean);
   }
 
-  async function applyValue(element, field, value) {
+  async function applyValue(element, field, value, values) {
+    const multipleValues = choiceValues(value, values);
+    if (field.type === "checkbox_group" ||
+        (field.type === "checkbox" && (Array.isArray(values) || Array.isArray(value)))) {
+      const desired = multipleValues;
+      const options = checkboxElements(element);
+      if (element.matches("[role='checkbox'], input[type='checkbox']") && !options.length) {
+        options.push(element);
+      }
+      const matches = options.filter((option) =>
+        desired.some((item) => optionMatches(option, item))
+      );
+      if (!matches.length) return false;
+      let allChecked = true;
+      for (const option of matches) {
+        const checked = option.getAttribute("role") === "checkbox"
+          ? option.getAttribute("aria-checked") === "true"
+          : option.checked;
+        if (checked) continue;
+        option.scrollIntoView({ behavior: "smooth", block: "center" });
+        option.dispatchEvent(new MouseEvent("mousedown", {
+          bubbles: true, cancelable: true, view: window,
+        }));
+        option.click();
+        await wait(40);
+        let updated = option.getAttribute("role") === "checkbox"
+          ? option.getAttribute("aria-checked") === "true"
+          : option.checked;
+        if (!updated && option.getAttribute("role") === "checkbox") {
+          option.dispatchEvent(new MouseEvent("click", {
+            bubbles: true, cancelable: true, view: window,
+          }));
+          await wait(40);
+          updated = option.getAttribute("aria-checked") === "true";
+        }
+        if (!updated && option.matches("input[type='checkbox']")) {
+          option.checked = true;
+          option.dispatchEvent(new Event("input", { bubbles: true }));
+          option.dispatchEvent(new Event("change", { bubbles: true }));
+          updated = option.checked;
+        }
+        allChecked = allChecked && updated;
+      }
+      return allChecked;
+    }
     if (field.type === "checkbox") {
       if (typeof value !== "boolean") return false;
       if (element.getAttribute("role") === "checkbox") {
@@ -352,31 +465,31 @@
         match.dispatchEvent(new Event("input", { bubbles: true }));
         match.dispatchEvent(new Event("change", { bubbles: true }));
       }
-    } else if (field.type === "checkbox_group") {
-      const desired = choiceValues(value);
-      const options = checkboxElements(element);
-      const matches = options.filter((option) =>
-        desired.some((item) => optionMatches(option, item))
-      );
-      if (!matches.length) return false;
-      for (const option of matches) {
-        const checked = option.getAttribute("role") === "checkbox"
-          ? option.getAttribute("aria-checked") === "true"
-          : option.checked;
-        if (!checked) {
-          option.click();
-          let updated = option.getAttribute("role") === "checkbox"
-            ? option.getAttribute("aria-checked") === "true"
-            : option.checked;
-          if (!updated && option.getAttribute("role") === "checkbox") {
-            option.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, view: window }));
-            updated = option.getAttribute("aria-checked") === "true";
-          }
-          if (!updated) return false;
-        }
+    } else if (element.getAttribute("role") === "combobox" &&
+        element.getAttribute("aria-autocomplete") === "list") {
+      const desired = String(value || "").trim();
+      if (!desired) return false;
+      element.focus();
+      if (element.matches("input, textarea")) {
+        setNativeValue(element, desired);
+      } else if (element.isContentEditable) {
+        element.textContent = desired;
+        element.dispatchEvent(new InputEvent("input", {
+          bubbles: true, inputType: "insertText", data: desired,
+        }));
+      } else {
+        element.dispatchEvent(new KeyboardEvent("keydown", {
+          key: desired, bubbles: true,
+        }));
       }
+      await wait(300);
+      const options = visibleDropdownOptions(collectRoots(document));
+      const exact = options.find(({ label }) => normalizeOption(label) === normalizeOption(desired));
+      const match = exact || options.find(({ label }) => normalizedOptionMatches(label, desired));
+      if (!match) return false;
+      match.element.click();
     } else if (element.getAttribute("role") === "listbox") {
-      const desired = choiceValues(value)[0];
+      const desired = choiceValues(value, values)[0];
       if (!desired) return false;
       element.scrollIntoView({ behavior: "smooth", block: "center" });
       element.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, view: window }));
@@ -401,13 +514,16 @@
       match.element.click();
       return true;
     } else if (element.tagName === "SELECT") {
-      const desired = (Array.isArray(value) ? value : [value]).map((item) => String(item).toLowerCase());
+      const desired = choiceValues(value, values);
       const options = [...element.options].filter((option) =>
-        desired.includes(option.value.toLowerCase()) || desired.includes(option.label.toLowerCase())
+        desired.some((item) =>
+          normalizedOptionMatches(option.value, item) ||
+          normalizedOptionMatches(option.label, item)
+        )
       );
       if (!options.length) return false;
       if (element.multiple) {
-        for (const option of element.options) option.selected = options.includes(option);
+        for (const option of options) option.selected = true;
         element.dispatchEvent(new Event("input", { bubbles: true }));
         element.dispatchEvent(new Event("change", { bubbles: true }));
       } else setNativeValue(element, options[0].value);
@@ -475,7 +591,46 @@
     target.prepend(badge);
   }
 
-  async function fillActions(actions) {
+  function addRegenerateButton(element, action, field, context) {
+    element.parentElement?.querySelector("[data-ff-regenerate]")?.remove();
+    const button = document.createElement("button");
+    button.type = "button";
+    button.setAttribute("data-ff-regenerate", "");
+    button.textContent = "↻ Regenerate";
+    button.title = "Generate a different answer grounded in the selected resume.";
+    button.style.cssText = "display:inline-flex;align-items:center;gap:5px;margin:6px 0;padding:5px 9px;border:1px solid rgba(212,175,55,.55);border-radius:999px;background:#171a21;color:#f5c84c;font:600 12px/1.3 Inter,-apple-system,Segoe UI,sans-serif;cursor:pointer;box-shadow:0 4px 14px rgba(15,17,21,.24)";
+    let currentAnswer = String(action.value || "");
+    button.addEventListener("click", async () => {
+      button.disabled = true;
+      button.textContent = "Regenerating…";
+      currentAnswer = element.value || currentAnswer;
+      try {
+        const response = await chrome.runtime.sendMessage({
+          type: "REGENERATE_FIELD",
+          resumeId: context.resumeId,
+          jobDescription: context.jobDescription || "",
+          field,
+          previousAnswer: currentAnswer,
+        });
+        if (!response?.ok || !response.action?.value) {
+          throw new Error(response?.error || "Could not regenerate this answer.");
+        }
+        currentAnswer = String(response.action.value);
+        action.value = currentAnswer;
+        setNativeValue(element, currentAnswer);
+        button.textContent = "✓ Regenerated";
+        setTimeout(() => { button.textContent = "↻ Regenerate"; }, 1200);
+      } catch (error) {
+        button.textContent = "Retry regenerate";
+        button.title = error.message;
+      } finally {
+        button.disabled = false;
+      }
+    });
+    element.insertAdjacentElement("afterend", button);
+  }
+
+  async function fillActions(actions, context = {}) {
     const fieldIds = [];
     const manualUploadIds = [];
     const needsUserInputIds = [];
@@ -499,12 +654,19 @@
         if (attachResumeFile(element, action.resumeFile)) fieldIds.push(action.field_id);
         continue;
       }
-      if (action.value === null || action.value === undefined || action.value === "") continue;
       const role = element.getAttribute("role");
+      const hasCheckboxOptions = element.querySelectorAll(
+        "[role='checkbox'], input[type='checkbox']"
+      ).length > 0;
       const fieldType = role === "radiogroup" ? "radio" :
-        ["group", "list"].includes(role) ? "checkbox_group" :
+        ["group", "list", "listitem"].includes(role) ||
+          (element.matches("fieldset") && hasCheckboxOptions) ? "checkbox_group" :
           role === "listbox" ? "select" :
+          role === "combobox" ? "select" :
           role === "radio" || role === "checkbox" ? role : element.type || element.tagName.toLowerCase();
+      const hasActionValue = action.value !== null && action.value !== undefined &&
+        action.value !== "" || Array.isArray(action.values) && action.values.length > 0;
+      if (!hasActionValue) continue;
       if (element.type === "checkbox" && element.checked) continue;
       if (element.type === "radio") {
         const radios = element.name
@@ -516,16 +678,21 @@
       }
       if (role === "radio" && element.getAttribute("aria-checked") === "true") continue;
       if (role === "checkbox" && element.getAttribute("aria-checked") === "true") continue;
-      if (element.tagName === "SELECT" &&
+      if (element.tagName === "SELECT" && !element.multiple &&
           element.selectedIndex >= 0 && element.options[element.selectedIndex].value !== "") continue;
       if ((element.isContentEditable || role === "textbox") &&
           element.textContent.trim()) continue;
       if (!["checkbox", "radio"].includes(fieldType) && fieldType !== "checkbox_group" &&
           element.tagName !== "SELECT" &&
-          String(element.value || "").trim()) continue;
-      if (await applyValue(element, { type: fieldType }, action.value)) {
+          role !== "combobox" && String(element.value || "").trim()) continue;
+      if (await applyValue(element, { type: fieldType }, action.value, action.values)) {
         fieldIds.push(action.field_id);
         if (action.needs_review) highlightForReview(element, action);
+        const field = context.fields?.find((item) => item.id === action.field_id);
+        if (element.tagName === "TEXTAREA" &&
+            String(action.source || "").toLowerCase().includes("gemini") && field) {
+          addRegenerateButton(element, action, field, context);
+        }
       }
     }
     return { filled: fieldIds.length, fieldIds, manualUploadIds, needsUserInputIds };
@@ -534,17 +701,19 @@
   chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (message.type === "EXTRACT_FORM") {
       extractFields().then((fields) => {
+        const metadata = extractApplicationMetadata();
         sendResponse({
           fields,
           jobDescription: extractJobDescription(),
           pageTitle: document.title,
+          ...metadata,
           hasFileUpload: fields.some((field) => ["file", "manual_upload"].includes(field.type)),
         });
       }).catch((error) => sendResponse({ error: error.message }));
       return true;
     }
     if (message.type === "FILL_ACTIONS") {
-      fillActions(message.actions).then(sendResponse)
+      fillActions(message.actions, message.context).then(sendResponse)
         .catch((error) => sendResponse({ error: error.message }));
       return true;
     }
