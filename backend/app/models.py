@@ -1,0 +1,104 @@
+from typing import Any, Literal
+
+from pydantic import BaseModel, Field
+
+
+class FormField(BaseModel):
+    id: str = Field(min_length=1, max_length=100)
+    label: str = Field(min_length=1, max_length=500)
+    type: str = Field(default="text", max_length=40)
+    required: bool = False
+    already_filled: bool = False
+    options: list[str] = Field(default_factory=list, max_length=100)
+    multiple: bool = False
+    value: str | bool | list[str] | None = None
+    placeholder: str | None = None
+    max_length: int | None = Field(default=None, ge=1)
+
+
+class PlannedAction(BaseModel):
+    field_id: str
+    value: Any = None
+    action_type: Literal["fill", "file", "manual_upload", "needs_user_input"] = "fill"
+    confidence: float = Field(ge=0, le=1)
+    source: str = "resume"
+    reason: str = ""
+    needs_review: bool = False
+    highlight: Literal["green", "gold", "amber"] | None = None
+
+
+class ScreeningPreferences(BaseModel):
+    open_to_relocate: Literal["Yes", "No"] | None = "Yes"
+    willing_to_travel: Literal["Yes", "No"] | None = "Yes"
+    work_mode_preference: str | None = "Onsite / Hybrid / Remote (Flexible)"
+    communication_rating_out_of_5: str | None = "5"
+    communication_rating_out_of_10: str | None = "10"
+    english_proficiency_rating_out_of_5: str | None = "5"
+    english_proficiency_rating_out_of_10: str | None = "10"
+    english_proficiency_text: str | None = "Fluent / Native-level"
+    availability_to_join: str | None = "Immediate"
+    legally_authorized_to_work: Literal["Yes", "No"] | None = "Yes"
+    require_visa_sponsorship: Literal["Yes", "No"] | None = "No"
+    night_shift: Literal["Yes", "No"] | None = None
+    expected_role: str | None = None
+    expected_ctc: str | None = None
+    github_url: str | None = None
+    linkedin_url: str | None = None
+    portfolio_url: str | None = None
+    tech_stack: list[str] = Field(default_factory=list)
+    preferred_locations: list[str] = Field(
+        default_factory=lambda: ["Noida / Delhi NCR", "Remote"]
+    )
+
+
+class ResumeProfile(BaseModel):
+    id: str
+    name: str
+    filename: str
+    uploaded_at: str
+    facts: dict[str, Any] = Field(default_factory=dict)
+    text: str = ""
+    warnings: list[str] = Field(default_factory=list)
+
+
+class ResumeSummary(BaseModel):
+    id: str
+    name: str
+    filename: str
+    uploaded_at: str
+    warnings: list[str] = Field(default_factory=list)
+
+
+class PlanRequest(BaseModel):
+    fields: list[FormField] = Field(min_length=1, max_length=200)
+    job_description: str = Field(default="", max_length=12000)
+    resume_id: str | None = None
+
+
+class PlanResponse(BaseModel):
+    selected_resume_id: str
+    selected_resume_name: str
+    selected_resume_filename: str
+    selected_resume_score: float | None = Field(default=None, ge=0, le=1)
+    actions: list[PlannedAction]
+    warnings: list[str] = Field(default_factory=list)
+
+
+class ResumeListResponse(BaseModel):
+    resumes: list[ResumeSummary]
+
+
+class LLMAction(BaseModel):
+    field_id: str
+    value: Any = None
+    confidence: float | None = 0.5
+    reason: str = ""
+
+
+class LLMPlan(BaseModel):
+    actions: list[LLMAction] = Field(default_factory=list)
+
+
+class FieldCategory(BaseModel):
+    field_id: str
+    category: Literal["static", "open_ended", "strict_url", "unknown"]

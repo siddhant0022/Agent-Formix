@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>AI Form-Filling Agent</title>
+    <link rel="stylesheet" href="popup.css">
+  </head>
+  <body>
+    <main class="app-shell">
+      <header class="app-header">
+        <div class="brand-mark" aria-hidden="true">AF</div>
+        <div class="brand-copy">
+          <span class="eyebrow">LOCAL AI ASSISTANT</span>
+          <h1>Form-Filling Agent</h1>
+          <p id="api-status" class="connection"><span class="status-dot"></span><span>Checking local backend…</span></p>
+        </div>
+      </header>
+
+      <nav class="tabs" role="tablist" aria-label="Extension settings">
+        <button id="tab-resumes" class="tab is-active" role="tab" aria-selected="true" aria-controls="pane-resumes" type="button">Resumes</button>
+        <button id="tab-preferences" class="tab" role="tab" aria-selected="false" aria-controls="pane-preferences" type="button">Quick preferences</button>
+      </nav>
+
+      <section id="pane-resumes" class="tab-pane" role="tabpanel" aria-labelledby="tab-resumes">
+        <div class="section-heading">
+          <div>
+            <span class="eyebrow">YOUR PROFILE</span>
+            <h2>Saved resumes</h2>
+          </div>
+          <span id="resume-count" class="count-pill">0 saved</span>
+        </div>
+
+        <div id="drop-zone" class="drop-zone" role="button" tabindex="0" aria-label="Upload or drop a PDF resume">
+          <input id="resume-file" class="visually-hidden" type="file" accept="application/pdf,.pdf" aria-label="Choose a PDF resume">
+          <span class="upload-icon" aria-hidden="true">↑</span>
+          <strong>Drop a resume here</strong>
+          <span>or click to browse · PDF up to 15 MB</span>
+          <div id="upload-progress" class="upload-progress" hidden>
+            <div class="progress-track"><span id="upload-progress-bar"></span></div>
+            <span id="upload-progress-label">Uploading…</span>
+          </div>
+        </div>
+
+        <label class="visually-hidden" for="resume-select">Resume used for this form</label>
+        <select id="resume-select" class="visually-hidden" aria-label="Resume used for this form">
+          <option value="">Best match for this job</option>
+        </select>
+        <div id="resumes-list" class="resume-list" aria-live="polite"></div>
+
+        <button id="fill-button" class="primary-button" type="button" disabled>
+          <span class="button-shimmer" aria-hidden="true"></span>
+          <span id="fill-button-label">Fill Current Form</span>
+          <span class="button-arrow" aria-hidden="true">↗</span>
+        </button>
+        <p class="fill-hint">Review every answer before continuing. The agent never submits the form.</p>
+
+        <section id="results" class="results-drawer" aria-label="Fill results" hidden>
+          <button id="results-toggle" class="drawer-toggle" type="button" aria-expanded="true">
+            <span>
+              <span class="eyebrow">FORM PLAN</span>
+              <strong>Results summary</strong>
+            </span>
+            <span id="result-summary" class="drawer-summary">—</span>
+            <span class="drawer-chevron" aria-hidden="true">⌄</span>
+          </button>
+          <div id="results-body" class="results-body">
+            <div class="result-stats">
+              <div class="stat-card"><strong id="filled-count">0</strong><span>Filled fields</span></div>
+              <div class="stat-card"><strong id="review-count">0</strong><span>Needs review</span></div>
+              <div class="stat-card selected-stat"><strong id="selected-resume-result">—</strong><span>Selected resume</span></div>
+            </div>
+            <ul id="result-list" class="result-list"></ul>
+          </div>
+        </section>
+        <p id="message" role="status" aria-live="polite" class="message"></p>
+        <p class="footnote">A clearly labeled resume input may be attached when you click Fill. Google Drive and other custom pickers still require a manual upload.</p>
+      </section>
+
+      <section id="pane-preferences" class="tab-pane" role="tabpanel" aria-labelledby="tab-preferences" hidden>
+        <div class="section-heading preference-heading">
+          <div>
+            <span class="eyebrow">CANDIDATE SETTINGS</span>
+            <h2>Quick preferences</h2>
+          </div>
+          <span class="preference-mark" aria-hidden="true">✦</span>
+        </div>
+        <p class="section-note">These saved answers are used for matching screening questions. Leave optional items unset if you want to answer them yourself.</p>
+        <form id="preferences-form">
+          <div class="preference-grid">
+            <label>Open to relocate
+              <select id="pref-relocate" name="open_to_relocate"><option>Yes</option><option>No</option></select>
+            </label>
+            <label>Willing to travel
+              <select id="pref-travel" name="willing_to_travel"><option>Yes</option><option>No</option></select>
+            </label>
+            <label class="full-width">Work mode
+              <select id="pref-work-mode" name="work_mode_preference">
+                <option>Onsite / Hybrid / Remote (Flexible)</option>
+                <option>Onsite</option><option>Hybrid</option><option>Remote</option>
+              </select>
+            </label>
+            <label>Communication · /5
+              <select id="pref-communication-5" name="communication_rating_out_of_5">
+                <option>1</option><option>2</option><option>3</option><option>4</option><option selected>5</option>
+              </select>
+            </label>
+            <label>Communication · /10
+              <select id="pref-communication-10" name="communication_rating_out_of_10">
+                <option value="10">10</option><option>9</option><option>8</option><option>7</option><option>6</option>
+                <option>5</option><option>4</option><option>3</option><option>2</option><option>1</option>
+              </select>
+            </label>
+            <label>English proficiency · /5
+              <select id="pref-english-5" name="english_proficiency_rating_out_of_5">
+                <option>1</option><option>2</option><option>3</option><option>4</option><option selected>5</option>
+              </select>
+            </label>
+            <label>English proficiency · /10
+              <select id="pref-english-10" name="english_proficiency_rating_out_of_10">
+                <option value="10">10</option><option>9</option><option>8</option><option>7</option><option>6</option>
+                <option>5</option><option>4</option><option>3</option><option>2</option><option>1</option>
+              </select>
+            </label>
+            <label class="full-width">English proficiency · text/dropdown
+              <input id="pref-english-text" name="english_proficiency_text" type="text" maxlength="120" value="Fluent / Native-level">
+            </label>
+            <label class="full-width">Availability to join / notice period
+              <input id="pref-availability" name="availability_to_join" type="text" maxlength="120" value="Immediate">
+            </label>
+            <label>Authorized to work
+              <select id="pref-authorized" name="legally_authorized_to_work"><option>Yes</option><option>No</option></select>
+            </label>
+            <label>Visa sponsorship
+              <select id="pref-visa" name="require_visa_sponsorship"><option>No</option><option>Yes</option></select>
+            </label>
+            <label>Night shift
+              <select id="pref-night-shift" name="night_shift">
+                <option value="">Not set</option><option>Yes</option><option>No</option>
+              </select>
+            </label>
+            <label class="full-width">Expected role <span class="optional">optional</span>
+              <input id="pref-role" name="expected_role" type="text" maxlength="160">
+            </label>
+            <label class="full-width">Expected CTC <span class="optional">optional</span>
+              <input id="pref-ctc" name="expected_ctc" type="text" maxlength="120">
+            </label>
+          </div>
+          <section class="profile-settings" aria-labelledby="profile-settings-title">
+            <div class="profile-settings-heading">
+              <div>
+                <span class="eyebrow">CANONICAL DETAILS</span>
+                <h3 id="profile-settings-title">Quick Profile &amp; Links</h3>
+              </div>
+              <span class="preference-mark" aria-hidden="true">↗</span>
+            </div>
+            <div class="preference-grid">
+              <label class="full-width">GitHub URL
+                <input id="pref-github-url" name="github_url" type="url" placeholder="https://github.com/username">
+              </label>
+              <label class="full-width">LinkedIn URL
+                <input id="pref-linkedin-url" name="linkedin_url" type="url" placeholder="https://linkedin.com/in/username">
+              </label>
+              <label class="full-width">Portfolio / Live Project URL
+                <input id="pref-portfolio-url" name="portfolio_url" type="url" placeholder="https://your-project.example">
+              </label>
+              <label class="full-width">Tech Stack <span class="optional">comma-separated</span>
+                <input id="pref-tech-stack" name="tech_stack" type="text" placeholder="React, Node.js, Python">
+              </label>
+              <label class="full-width">Preferred Work Locations <span class="optional">comma-separated</span>
+                <textarea id="pref-preferred-locations" name="preferred_locations" rows="2" placeholder="Noida / Delhi NCR, Remote"></textarea>
+              </label>
+            </div>
+          </section>
+          <button id="save-preferences" class="secondary-button" type="submit">Save preferences</button>
+        </form>
+        <p id="preferences-message" class="message" role="status" aria-live="polite"></p>
+      </section>
+      <footer class="app-footer"><span class="footer-dot"></span>Stored locally · Gemini requests may be sent to Google</footer>
+    </main>
+    <script src="popup.js"></script>
+  </body>
+</html>
