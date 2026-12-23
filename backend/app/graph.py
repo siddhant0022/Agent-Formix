@@ -18,6 +18,7 @@ class FillState(TypedDict, total=False):
     categories: dict[str, str]
     actions: list[PlannedAction]
     warnings: list[str]
+    user_id: str
     unresolved: list[FormField]
     screening_defaults: dict[str, Any]
     regenerate: bool
@@ -936,6 +937,7 @@ def rag_open_ended(state: FillState) -> dict[str, Any]:
     rag_context = vector_store.search(
         "\n".join(field.label for field in unresolved) + "\n" + state.get("job_description", ""),
         state["profile"].id,
+        state.get("user_id", "default"),
     )
     field_data = []
     for field in unresolved:

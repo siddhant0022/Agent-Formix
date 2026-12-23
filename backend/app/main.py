@@ -1,4 +1,4 @@
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, File, Header, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response
 from pydantic import ValidationError
@@ -10,7 +10,7 @@ from .config import (
     BACKEND_PORT,
     GEMINI_API_KEY,
     MAX_RESUME_BYTES,
-    RESUMES_DIR,
+    get_user_paths,
 )
 from .graph import fill_graph, regenerate_field_answer
 from .jd_matcher import select_resume_with_score
@@ -31,6 +31,23 @@ app = FastAPI(
     version="1.0.0",
     description="Resume-grounded form planning API. It never submits forms.",
 )
+
+
+def sanitize_user_id(value: str | None) -> str:
+    if not value:
+        return "default"
+    sanitized = "".join(
+        character
+        for character in value
+        if character == "-" or (character.isascii() and character.isalnum())
+    )
+    return sanitized[:128] or "default"
+
+
+def get_user_id(
+    x_formix_user: str | None = Header(default=None, alias="X-Formix-User"),
+) -> str:
+    return sanitize_user_id(x_formix_user)
 
 configured_origins = [
     origin.strip()
@@ -56,12 +73,10 @@ def startup() -> None:
 
 
 def service_status() -> dict[str, object]:
-    resumes, _ = resume_manager.list_resumes()
     return {
         "service": "Formix API",
         "status": "ok",
         "gemini_configured": bool(GEMINI_API_KEY),
-        "resume_count": len(resumes),
         "message": "Gemini is configured." if GEMINI_API_KEY else "Set GEMINI_API_KEY for semantic matching and generated answers.",
     }
 
@@ -77,8 +92,8 @@ def status() -> dict[str, object]:
 
 
 @app.get("/api/resumes", response_model=ResumeListResponse)
-def get_resumes() -> ResumeListResponse:
-    resumes, _ = resume_manager.list_resumes()
+def get_resumes(user_id: str = Depends(get_user_id)) -> ResumeListResponse:
+    resumes, _ = resume_manager.list_resumes(user_id)
     return ResumeListResponse(
         resumes=[
             ResumeSummary(
@@ -94,34 +109,45 @@ def get_resumes() -> ResumeListResponse:
 
 
 @app.get("/api/preferences", response_model=ScreeningPreferences)
-def get_preferences() -> ScreeningPreferences:
+def get_preferences(
+    user_id: str = Depends(get_user_id),
+) -> ScreeningPreferences:
     try:
-        return resume_manager.get_screening_preferences()
+        return resume_manager.get_screening_preferences(user_id)
     except (OSError, RuntimeError, ValidationError) as error:
         raise HTTPException(status_code=500, detail=f"Unable to load preferences: {error}") from error
 
 
 @app.put("/api/preferences", response_model=ScreeningPreferences)
-def update_preferences(preferences: ScreeningPreferences) -> ScreeningPreferences:
+def update_preferences(
+    preferences: ScreeningPreferences,
+    user_id: str = Depends(get_user_id),
+) -> ScreeningPreferences:
     try:
-        return resume_manager.save_screening_preferences(preferences)
+        return resume_manager.save_screening_preferences(preferences, user_id)
     except (OSError, RuntimeError) as error:
         raise HTTPException(status_code=500, detail=f"Unable to save preferences: {error}") from error
 
 
 @app.get("/api/applications", response_model=list[ApplicationRecord])
-def get_applications() -> list[ApplicationRecord]:
+def get_applications(
+    user_id: str = Depends(get_user_id),
+) -> list[ApplicationRecord]:
     try:
-        return application_manager.list_applications()
+        _, _, applications_file = get_user_paths(user_id)
+        return application_manager.list_applications(applications_file)
     except RuntimeError as error:
         raise HTTPException(status_code=500, detail=str(error)) from error
 
 
 @app.get("/api/applications/export.csv")
-def export_applications() -> Response:
+def export_applications(
+    user_id: str = Depends(get_user_id),
+) -> Response:
     try:
+        _, _, applications_file = get_user_paths(user_id)
         csv_content = application_manager.export_applications_csv(
-            application_manager.list_applications()
+            application_manager.list_applications(applications_file)
         )
     except RuntimeError as error:
         raise HTTPException(status_code=500, detail=str(error)) from error
@@ -133,20 +159,27 @@ def export_applications() -> Response:
 
 
 @app.post("/api/applications", response_model=ApplicationRecord, status_code=201)
-def create_application(application: ApplicationCreate) -> ApplicationRecord:
+def create_application(
+    application: ApplicationCreate,
+    user_id: str = Depends(get_user_id),
+) -> ApplicationRecord:
     try:
-        return application_manager.add_application(application)
+        _, _, applications_file = get_user_paths(user_id)
+        return application_manager.add_application(application, applications_file)
     except RuntimeError as error:
         raise HTTPException(status_code=500, detail=str(error)) from error
 
 
 @app.post("/api/regenerate-field", response_model=PlannedAction)
-def regenerate_field(request: RegenerateFieldRequest) -> PlannedAction:
+def regenerate_field(
+    request: RegenerateFieldRequest,
+    user_id: str = Depends(get_user_id),
+) -> PlannedAction:
     if not GEMINI_API_KEY:
         raise HTTPException(status_code=503, detail="Gemini is not configured.")
     try:
-        selected = resume_manager.get_resume(request.resume_id)
-        _, master_facts = resume_manager.list_resumes()
+        selected = resume_manager.get_resume(request.resume_id, user_id)
+        _, master_facts = resume_manager.list_resumes(user_id)
         profile = selected.model_copy(
             update={"facts": {**selected.facts, **master_facts}}
         )
@@ -154,7 +187,7 @@ def regenerate_field(request: RegenerateFieldRequest) -> PlannedAction:
             profile,
             request.field,
             request.job_description,
-            resume_manager.get_screening_preferences().model_dump(),
+            resume_manager.get_screening_preferences(user_id).model_dump(),
             request.previous_answer,
         )
     except KeyError as error:
@@ -166,7 +199,10 @@ def regenerate_field(request: RegenerateFieldRequest) -> PlannedAction:
 
 
 @app.post("/api/resumes", response_model=ResumeListResponse)
-async def upload_resume(file: UploadFile = File(...)) -> ResumeListResponse:
+async def upload_resume(
+    file: UploadFile = File(...),
+    user_id: str = Depends(get_user_id),
+) -> ResumeListResponse:
     if not file.filename or not file.filename.lower().endswith(".pdf"):
         raise HTTPException(status_code=415, detail="Upload a PDF resume.")
     content = await file.read(MAX_RESUME_BYTES + 1)
@@ -175,30 +211,37 @@ async def upload_resume(file: UploadFile = File(...)) -> ResumeListResponse:
     if not content.startswith(b"%PDF-"):
         raise HTTPException(status_code=415, detail="The uploaded file is not a valid PDF.")
     try:
-        resume_manager.add_resume(file.filename, content)
+        resume_manager.add_resume(file.filename, content, user_id)
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
     except Exception as error:
         raise HTTPException(status_code=502, detail=f"Resume processing failed: {error}") from error
-    return get_resumes()
+    return get_resumes(user_id)
 
 
 @app.get("/api/resumes/{resume_id}/file")
-def download_resume(resume_id: str) -> FileResponse:
+def download_resume(
+    resume_id: str,
+    user_id: str = Depends(get_user_id),
+) -> FileResponse:
     try:
-        profile = resume_manager.get_resume(resume_id)
+        profile = resume_manager.get_resume(resume_id, user_id)
     except KeyError as error:
         raise HTTPException(status_code=404, detail=str(error)) from error
-    path = RESUMES_DIR / f"{profile.id}.pdf"
+    _, resumes_dir, _ = get_user_paths(user_id)
+    path = resumes_dir / f"{profile.id}.pdf"
     if not path.is_file():
         raise HTTPException(status_code=404, detail="Saved resume file was not found.")
     return FileResponse(path, media_type="application/pdf", filename=profile.filename)
 
 
 @app.delete("/api/resumes/{resume_id}")
-def remove_resume(resume_id: str) -> dict[str, str]:
+def remove_resume(
+    resume_id: str,
+    user_id: str = Depends(get_user_id),
+) -> dict[str, str]:
     try:
-        resume_manager.delete_resume(resume_id)
+        resume_manager.delete_resume(resume_id, user_id)
     except KeyError as error:
         raise HTTPException(status_code=404, detail=str(error)) from error
     except Exception as error:
@@ -207,13 +250,19 @@ def remove_resume(resume_id: str) -> dict[str, str]:
 
 
 @app.post("/api/plan", response_model=PlanResponse)
-def plan_fill(request: PlanRequest) -> PlanResponse:
+def plan_fill(
+    request: PlanRequest,
+    user_id: str = Depends(get_user_id),
+) -> PlanResponse:
     if not request.fields:
         raise HTTPException(status_code=422, detail="No visible form fields were found.")
-    resumes, master_facts = resume_manager.list_resumes()
+    resumes, master_facts = resume_manager.list_resumes(user_id)
     try:
         selected, score = select_resume_with_score(
-            request.job_description, resumes, request.resume_id
+            request.job_description,
+            resumes,
+            request.resume_id,
+            user_id,
         )
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
@@ -227,7 +276,10 @@ def plan_fill(request: PlanRequest) -> PlanResponse:
                 "fields": request.fields,
                 "profile": profile,
                 "job_description": request.job_description[:12000],
-                "screening_defaults": resume_manager.get_screening_preferences().model_dump(),
+                "screening_defaults": resume_manager.get_screening_preferences(
+                    user_id
+                ).model_dump(),
+                "user_id": user_id,
                 "warnings": warnings,
             }
         )

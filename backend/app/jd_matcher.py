@@ -24,7 +24,10 @@ def _lexical_scores(job_description: str, resumes: list[ResumeProfile]) -> dict[
 
 
 def select_resume_with_score(
-    job_description: str, resumes: list[ResumeProfile], requested_id: str | None = None
+    job_description: str,
+    resumes: list[ResumeProfile],
+    requested_id: str | None = None,
+    user_id: str = "default",
 ) -> tuple[ResumeProfile, float | None]:
     if not resumes:
         raise ValueError("Upload at least one resume before filling a form.")
@@ -38,7 +41,9 @@ def select_resume_with_score(
 
     lexical = _lexical_scores(job_description, resumes)
     scores = vector_store.score_resumes(
-        job_description, {resume.id: resume.text for resume in resumes}
+        job_description,
+        {resume.id: resume.text for resume in resumes},
+        user_id,
     )
     if scores:
         scores = {resume.id: 0.75 * scores.get(resume.id, 0) + 0.25 * lexical[resume.id] for resume in resumes}
@@ -68,6 +73,11 @@ def select_resume_with_score(
 
 
 def select_resume(
-    job_description: str, resumes: list[ResumeProfile], requested_id: str | None = None
+    job_description: str,
+    resumes: list[ResumeProfile],
+    requested_id: str | None = None,
+    user_id: str = "default",
 ) -> ResumeProfile:
-    return select_resume_with_score(job_description, resumes, requested_id)[0]
+    return select_resume_with_score(
+        job_description, resumes, requested_id, user_id
+    )[0]

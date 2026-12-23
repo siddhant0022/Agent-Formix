@@ -10,16 +10,40 @@ from uuid import uuid4
 from langchain_google_genai import ChatGoogleGenerativeAI
 from pypdf import PdfReader
 
-from .config import GEMINI_API_KEY, GEMINI_MODEL, PROFILES_FILE, RESUMES_DIR
+from .config import (
+    GEMINI_API_KEY,
+    GEMINI_MODEL,
+    PROFILES_FILE,
+    RESUMES_DIR,
+    get_user_paths,
+)
 from .models import ResumeProfile, ScreeningPreferences
 from .vector_store import vector_store
 
 logger = logging.getLogger(__name__)
 
 
-def _read_store() -> dict[str, Any]:
+def _paths(user_id: str) -> tuple[Path, Path]:
+    if user_id == "default":
+        return PROFILES_FILE, RESUMES_DIR
+    profile_path, resumes_dir, _ = get_user_paths(user_id)
+    return profile_path, resumes_dir
+
+
+def _ensure_paths(user_id: str) -> tuple[Path, Path]:
+    profile_path, resumes_dir = _paths(user_id)
+    resumes_dir.mkdir(parents=True, exist_ok=True)
+    if not profile_path.exists():
+        profile_path.write_text(
+            '{"resumes": {}, "master_facts": {}}\n', encoding="utf-8"
+        )
+    return profile_path, resumes_dir
+
+
+def _read_store(user_id: str = "default") -> dict[str, Any]:
+    profile_path, _ = _ensure_paths(user_id)
     try:
-        data = json.loads(PROFILES_FILE.read_text(encoding="utf-8"))
+        data = json.loads(profile_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as error:
         raise RuntimeError(f"Unable to read resume profile store: {error}") from error
     data.setdefault("resumes", {})
@@ -28,10 +52,11 @@ def _read_store() -> dict[str, Any]:
     return data
 
 
-def _write_store(data: dict[str, Any]) -> None:
-    temporary = PROFILES_FILE.with_suffix(".tmp")
+def _write_store(data: dict[str, Any], user_id: str = "default") -> None:
+    profile_path, _ = _ensure_paths(user_id)
+    temporary = profile_path.with_suffix(".tmp")
     temporary.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
-    temporary.replace(PROFILES_FILE)
+    temporary.replace(profile_path)
 
 
 def _preferences_from_store(store: dict[str, Any]) -> ScreeningPreferences:
@@ -48,13 +73,14 @@ def _preferences_from_store(store: dict[str, Any]) -> ScreeningPreferences:
     )
 
 
-def initialize_profile_store() -> None:
-    store = _read_store()
+def initialize_profile_store(user_id: str = "default") -> None:
+    store = _read_store(user_id)
     merged = _preferences_from_store(store).model_dump()
     changed = merged != store.get("screening_defaults")
     store["screening_defaults"] = merged
     for resume_id, resume in store["resumes"].items():
-        path = RESUMES_DIR / f"{resume_id}.pdf"
+        _, resumes_dir = _paths(user_id)
+        path = resumes_dir / f"{resume_id}.pdf"
         if not path.is_file():
             continue
         facts = resume.setdefault("facts", {})
@@ -68,15 +94,16 @@ def initialize_profile_store() -> None:
                 facts.setdefault(key, value)
                 changed = True
     if changed:
-        _write_store(store)
+        _write_store(store, user_id)
 
 
-def reconcile_resumes_from_disk() -> dict[str, int]:
+def reconcile_resumes_from_disk(user_id: str = "default") -> dict[str, int]:
     """Restore profiles and embeddings for PDFs persisted in the repository."""
-    store = _read_store()
+    store = _read_store(user_id)
     parsed = 0
     indexed = 0
-    for path in sorted(RESUMES_DIR.glob("*.pdf")):
+    _, resumes_dir = _paths(user_id)
+    for path in sorted(resumes_dir.glob("*.pdf")):
         resume_id = path.stem
         item = store["resumes"].get(resume_id)
         try:
@@ -97,39 +124,45 @@ def reconcile_resumes_from_disk() -> dict[str, int]:
                     warnings=warnings,
                 )
                 store["resumes"][resume_id] = profile.model_dump()
-                _write_store(store)
+                _write_store(store, user_id)
                 parsed += 1
             else:
                 profile = ResumeProfile.model_validate(item)
-            if vector_store.available and not vector_store.has_resume_embeddings(resume_id):
-                vector_store.add_resume(resume_id, profile.text)
+            if vector_store.available and not vector_store.has_resume_embeddings(
+                resume_id, user_id
+            ):
+                vector_store.add_resume(resume_id, profile.text, user_id)
                 indexed += 1
         except Exception:
             logger.exception("Unable to restore resume '%s' from disk.", resume_id)
     return {"parsed": parsed, "indexed": indexed}
 
 
-def get_screening_preferences() -> ScreeningPreferences:
-    store = _read_store()
+def get_screening_preferences(user_id: str = "default") -> ScreeningPreferences:
+    store = _read_store(user_id)
     return _preferences_from_store(store)
 
 
-def save_screening_preferences(preferences: ScreeningPreferences) -> ScreeningPreferences:
-    store = _read_store()
+def save_screening_preferences(
+    preferences: ScreeningPreferences, user_id: str = "default"
+) -> ScreeningPreferences:
+    store = _read_store(user_id)
     store["screening_defaults"] = preferences.model_dump()
-    _write_store(store)
+    _write_store(store, user_id)
     return preferences
 
 
-def list_resumes() -> tuple[list[ResumeProfile], dict[str, Any]]:
-    store = _read_store()
+def list_resumes(
+    user_id: str = "default",
+) -> tuple[list[ResumeProfile], dict[str, Any]]:
+    store = _read_store(user_id)
     profiles = [ResumeProfile.model_validate(item) for item in store["resumes"].values()]
     profiles.sort(key=lambda profile: profile.uploaded_at, reverse=True)
     return profiles, store["master_facts"]
 
 
-def get_resume(resume_id: str) -> ResumeProfile:
-    store = _read_store()
+def get_resume(resume_id: str, user_id: str = "default") -> ResumeProfile:
+    store = _read_store(user_id)
     item = store["resumes"].get(resume_id)
     if item is None:
         raise KeyError(f"Resume '{resume_id}' was not found.")
@@ -250,10 +283,13 @@ def _extract_pdf_text(path: Path) -> tuple[str, dict[str, Any]]:
     return text, _extract_pdf_hyperlink_facts(path)
 
 
-def add_resume(filename: str, content: bytes) -> ResumeProfile:
+def add_resume(
+    filename: str, content: bytes, user_id: str = "default"
+) -> ResumeProfile:
     resume_id = str(uuid4())
     safe_name = Path(filename).name
-    destination = RESUMES_DIR / f"{resume_id}.pdf"
+    _, resumes_dir = _ensure_paths(user_id)
+    destination = resumes_dir / f"{resume_id}.pdf"
     destination.write_bytes(content)
     try:
         text, hyperlink_facts = _extract_pdf_text(destination)
@@ -269,36 +305,37 @@ def add_resume(filename: str, content: bytes) -> ResumeProfile:
             text=text,
             warnings=warnings,
         )
-        store = _read_store()
+        store = _read_store(user_id)
         store["resumes"][resume_id] = profile.model_dump()
-        _write_store(store)
+        _write_store(store, user_id)
     except Exception:
         destination.unlink(missing_ok=True)
         raise
 
     if vector_store.available:
         try:
-            vector_store.add_resume(resume_id, text)
+            vector_store.add_resume(resume_id, text, user_id)
         except Exception:
-            store = _read_store()
+            store = _read_store(user_id)
             store["resumes"].pop(resume_id, None)
-            _write_store(store)
+            _write_store(store, user_id)
             destination.unlink(missing_ok=True)
-            vector_store.remove_resume(resume_id)
+            vector_store.remove_resume(resume_id, user_id)
             raise
     return profile
 
 
-def delete_resume(resume_id: str) -> None:
-    store = _read_store()
+def delete_resume(resume_id: str, user_id: str = "default") -> None:
+    store = _read_store(user_id)
     item = store["resumes"].pop(resume_id, None)
     if item is None:
         raise KeyError(f"Resume '{resume_id}' was not found.")
-    _write_store(store)
-    (RESUMES_DIR / f"{resume_id}.pdf").unlink(missing_ok=True)
-    vector_store.remove_resume(resume_id)
+    _write_store(store, user_id)
+    _, resumes_dir = _paths(user_id)
+    (resumes_dir / f"{resume_id}.pdf").unlink(missing_ok=True)
+    vector_store.remove_resume(resume_id, user_id)
 
 
-def resume_texts() -> dict[str, str]:
-    profiles, _ = list_resumes()
+def resume_texts(user_id: str = "default") -> dict[str, str]:
+    profiles, _ = list_resumes(user_id)
     return {profile.id: profile.text for profile in profiles}

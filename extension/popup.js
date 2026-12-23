@@ -51,6 +51,27 @@ let selectedResumeId = "";
 let resumes = [];
 let lastResult = null;
 let backendConnected = false;
+let userIdPromise;
+
+async function getUserId() {
+  if (!userIdPromise) {
+    userIdPromise = (async () => {
+      const { userId } = await chrome.storage.local.get("userId");
+      if (userId) return userId;
+      const generated = crypto.randomUUID();
+      await chrome.storage.local.set({ userId: generated });
+      return generated;
+    })();
+  }
+  return userIdPromise;
+}
+
+async function getFormixHeaders(headers = {}) {
+  return {
+    ...headers,
+    "X-Formix-User": await getUserId(),
+  };
+}
 
 function normalizeApiBaseUrl(value) {
   const normalized = String(value || "").trim().replace(/\/+$/, "");
@@ -87,6 +108,7 @@ async function fetchApiStatus(baseUrl, onWake) {
   try {
     const response = await fetch(`${baseUrl}/api/status`, {
       signal: controller.signal,
+      headers: await getFormixHeaders(),
     });
     const result = await response.json();
     if (!response.ok) {
@@ -247,7 +269,9 @@ function renderHistory(applications) {
 async function loadHistory() {
   historyMessage.textContent = "Loading application history…";
   historyMessage.classList.remove("error");
-  const response = await fetch(`${backend}/api/applications`);
+  const response = await fetch(`${backend}/api/applications`, {
+    headers: await getFormixHeaders(),
+  });
   const data = await response.json();
   if (!response.ok) throw new Error(data.detail || `Could not load history (${response.status}).`);
   renderHistory(data);
@@ -258,7 +282,9 @@ async function downloadHistoryCsv() {
   const button = document.getElementById("download-history-csv");
   button.disabled = true;
   try {
-    const response = await fetch(`${backend}/api/applications/export.csv`);
+    const response = await fetch(`${backend}/api/applications/export.csv`, {
+      headers: await getFormixHeaders(),
+    });
     if (!response.ok) {
       const error = await response.json();
       throw new Error(error.detail || `CSV export failed (${response.status}).`);
@@ -278,7 +304,9 @@ async function downloadHistoryCsv() {
 }
 
 async function loadResumes() {
-  const response = await fetch(`${backend}/api/resumes`);
+  const response = await fetch(`${backend}/api/resumes`, {
+    headers: await getFormixHeaders(),
+  });
   if (!response.ok) throw new Error(`Could not load resumes (${response.status}).`);
   const data = await response.json();
   resumes = data.resumes || [];
@@ -375,7 +403,9 @@ async function restoreLastResult() {
 }
 
 async function loadPreferences() {
-  const response = await fetch(`${backend}/api/preferences`);
+  const response = await fetch(`${backend}/api/preferences`, {
+    headers: await getFormixHeaders(),
+  });
   if (!response.ok) throw new Error(`Could not load preferences (${response.status}).`);
   const preferences = await response.json();
   loadedPreferences = preferences;
@@ -390,6 +420,7 @@ async function loadPreferences() {
 }
 
 async function initialize() {
+  await getUserId();
   backend = await getApiBaseUrl();
   document.getElementById("backend-url").value = backend;
   try {
@@ -422,7 +453,7 @@ async function initialize() {
   }
 }
 
-function uploadResume(file) {
+async function uploadResume(file) {
   if (!file || !/\.pdf$/i.test(file.name) || file.type && file.type !== "application/pdf") {
     setMessage("Choose a PDF resume.", true);
     return;
@@ -435,6 +466,7 @@ function uploadResume(file) {
   setMessage("Uploading and parsing your resume…");
   const request = new XMLHttpRequest();
   request.open("POST", `${backend}/api/resumes`);
+  request.setRequestHeader("X-Formix-User", await getUserId());
   request.upload.onprogress = (event) => {
     if (!event.lengthComputable) return;
     const percent = Math.round((event.loaded / event.total) * 100);
@@ -469,7 +501,10 @@ function uploadResume(file) {
 async function downloadResume(resume) {
   setMessage(`Preparing ${resume.name} for download…`);
   try {
-    const response = await fetch(`${backend}/api/resumes/${encodeURIComponent(resume.id)}/file`);
+    const response = await fetch(
+      `${backend}/api/resumes/${encodeURIComponent(resume.id)}/file`,
+      { headers: await getFormixHeaders() }
+    );
     const result = response.ok ? null : await response.json();
     if (!response.ok) throw new Error(result?.detail || `Download failed (${response.status}).`);
     const blobUrl = URL.createObjectURL(await response.blob());
@@ -487,7 +522,13 @@ async function downloadResume(resume) {
 async function deleteResume(resume) {
   if (!window.confirm(`Permanently remove "${resume.name}" and its local data?`)) return;
   try {
-    const response = await fetch(`${backend}/api/resumes/${encodeURIComponent(resume.id)}`, { method: "DELETE" });
+    const response = await fetch(
+      `${backend}/api/resumes/${encodeURIComponent(resume.id)}`,
+      {
+        method: "DELETE",
+        headers: await getFormixHeaders(),
+      }
+    );
     const result = await response.json();
     if (!response.ok) throw new Error(result.detail || `Removal failed (${response.status}).`);
     if (selectedResumeId === resume.id) {
@@ -561,7 +602,7 @@ async function savePreferences(event) {
   try {
     const response = await fetch(`${backend}/api/preferences`, {
       method: "PUT",
-      headers: { "Content-Type": "application/json" },
+      headers: await getFormixHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify(preferences),
     });
     const result = await response.json();

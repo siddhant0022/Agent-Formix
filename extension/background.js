@@ -1,4 +1,25 @@
 const DEFAULT_API_BASE_URL = "http://127.0.0.1:8765";
+let userIdPromise;
+
+async function getUserId() {
+  if (!userIdPromise) {
+    userIdPromise = (async () => {
+      const { userId } = await chrome.storage.local.get("userId");
+      if (userId) return userId;
+      const generated = crypto.randomUUID();
+      await chrome.storage.local.set({ userId: generated });
+      return generated;
+    })();
+  }
+  return userIdPromise;
+}
+
+async function getFormixHeaders(headers = {}) {
+  return {
+    ...headers,
+    "X-Formix-User": await getUserId(),
+  };
+}
 
 async function getApiBaseUrl() {
   const { apiBaseUrl } = await chrome.storage.local.get("apiBaseUrl");
@@ -33,7 +54,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       const backend = await getApiBaseUrl();
       const response = await fetch(`${backend}/api/regenerate-field`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: await getFormixHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({
           resume_id: message.resumeId,
           field: message.field,
@@ -125,7 +146,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
     const response = await fetch(`${backend}/api/plan`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: await getFormixHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify({
         fields: extracted.fields,
         job_description: extracted.jobDescription,
@@ -174,7 +195,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     let resumeFile;
     if (fileActions.length) {
       const fileResponse = await fetch(
-        `${backend}/api/resumes/${encodeURIComponent(plan.selected_resume_id)}/file`
+        `${backend}/api/resumes/${encodeURIComponent(plan.selected_resume_id)}/file`,
+        { headers: await getFormixHeaders() }
       );
       if (!fileResponse.ok) {
         throw new Error(`Could not retrieve the selected resume (${fileResponse.status}).`);
@@ -281,7 +303,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       try {
         const historyResponse = await fetch(`${backend}/api/applications`, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: await getFormixHeaders({ "Content-Type": "application/json" }),
           body: JSON.stringify({
             company: extracted.company || new URL(tab.url).hostname,
             role: extracted.role || extracted.pageTitle || tab.title || "Unknown role",
