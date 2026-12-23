@@ -465,7 +465,7 @@ The root `render.yaml` defines a free Python web service named `formix-api`:
 3. Set `GEMINI_API_KEY` in Render's secret environment.
 4. Deploy and wait for `/api/status` to return HTTP 200.
 5. In the extension, open **Quick preferences**.
-6. Enter `https://formix-api.onrender.com` or use the **Render Cloud** preset.
+6. Enter `https://agent-formix.onrender.com` or use the **Render Cloud** preset.
 7. Click **Save & Test**.
 
 The popup uses `chrome.storage.local.apiBaseUrl`. It defaults to `http://127.0.0.1:8765`. `normalizeApiBaseUrl()` accepts HTTP(S) origins and strips trailing slashes.

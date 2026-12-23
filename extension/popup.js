@@ -1,5 +1,5 @@
 const DEFAULT_API_BASE_URL = "http://127.0.0.1:8765";
-const RENDER_API_BASE_URL = "https://formix-api.onrender.com";
+const RENDER_API_BASE_URL = "https://agent-formix.onrender.com";
 let backend = DEFAULT_API_BASE_URL;
 const statusEl = document.getElementById("api-status");
 const countEl = document.getElementById("resume-count");
