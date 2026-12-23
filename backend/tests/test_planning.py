@@ -182,6 +182,83 @@ class MultiSelectPlanningTests(unittest.TestCase):
             },
         )
 
+    def test_split_name_phone_eeo_and_section_mapping(self):
+        profile = ResumeProfile(
+            id="test-resume",
+            name="Test",
+            filename="test.pdf",
+            uploaded_at="2026-01-01T00:00:00+00:00",
+            facts={
+                "name": "Aarav Kumar Sharma",
+                "phone": "+91 98765 43210",
+                "education": [{
+                    "institution": "IIT Delhi",
+                    "city": "New Delhi",
+                    "startDate": "08/2022",
+                }],
+                "experience": [{
+                    "company": "Acme",
+                    "title": "SDE Intern",
+                    "startDate": "05/2025",
+                }],
+            },
+        )
+        preferences = ScreeningPreferences().model_dump()
+        fields = [
+            FormField(id="first", label="First Name"),
+            FormField(id="middle", label="Middle Name"),
+            FormField(id="last", label="Last Name"),
+            FormField(
+                id="code", label="Phone Country Code", type="select",
+                options=["+1", "+91", "+44"],
+            ),
+            FormField(id="phone", label="Phone Number"),
+            FormField(
+                id="disability", label="Disability Status", type="select",
+                options=[
+                    "Yes, I have a disability",
+                    "No, I do not have a disability",
+                    "I do not want to answer",
+                ],
+            ),
+            FormField(
+                id="veteran", label="Veteran Status", type="select",
+                options=[
+                    "I am not a protected veteran",
+                    "I identify as one or more protected classifications",
+                ],
+            ),
+            FormField(
+                id="worked", label="Have you previously worked here?", type="select",
+                options=["Yes", "No"],
+            ),
+            FormField(
+                id="heard", label="How did you hear about us?", type="select",
+                options=["LinkedIn", "Referral", "Other"],
+            ),
+            FormField(id="city", label="City", section_context="Education"),
+            FormField(id="start", label="Start Date", section_context="Experience"),
+        ]
+        planned = map_static_fields({
+            "fields": fields,
+            "profile": profile,
+            "categories": {field.id: "static" for field in fields},
+            "screening_defaults": preferences,
+        })
+        actions = {action.field_id: action for action in planned["actions"]}
+        self.assertEqual(actions["first"].value, "Aarav")
+        self.assertEqual(actions["middle"].value, "Kumar")
+        self.assertEqual(actions["last"].value, "Sharma")
+        self.assertEqual(actions["code"].value, "+91")
+        self.assertEqual(actions["phone"].value, "9876543210")
+        self.assertEqual(actions["disability"].value, "No, I do not have a disability")
+        self.assertEqual(actions["veteran"].value, "I am not a protected veteran")
+        self.assertEqual(actions["worked"].value, "No")
+        self.assertEqual(actions["heard"].value, "LinkedIn")
+        self.assertEqual(actions["city"].value, "New Delhi")
+        self.assertEqual(actions["start"].value, "05/2025")
+        self.assertEqual(planned["unresolved"], [])
+
     def test_regeneration_uses_full_resume_jd_chunks_and_respects_limits(self):
         profile = ResumeProfile(
             id="test-resume",

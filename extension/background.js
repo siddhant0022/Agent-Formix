@@ -56,10 +56,72 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (!tab.url || !/^https?:/.test(tab.url)) {
       throw new Error("Open a web page with a form to use the fill agent.");
     }
-    await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ["content.js"] });
-    const extracted = await chrome.tabs.sendMessage(tab.id, { type: "EXTRACT_FORM" });
-    if (extracted?.error) throw new Error(`Form extraction failed: ${extracted.error}`);
-    if (!extracted?.fields?.length) throw new Error("No supported visible form fields were found.");
+    let injections = [];
+    try {
+      injections = await chrome.scripting.executeScript({
+        target: { tabId: tab.id, allFrames: true },
+        files: ["content.js"],
+      });
+    } catch (frameError) {
+      injections = await chrome.scripting.executeScript({
+        target: { tabId: tab.id },
+        files: ["content.js"],
+      });
+    }
+    const frameIds = [...new Set(
+      (injections || []).map((item) => item.frameId).filter(Number.isInteger)
+    )];
+    if (!frameIds.includes(0)) frameIds.unshift(0);
+    frameIds.sort((left, right) => left - right);
+
+    const frameResults = [];
+    for (const frameId of frameIds) {
+      try {
+        const frameData = await chrome.tabs.sendMessage(
+          tab.id,
+          { type: "EXTRACT_FORM" },
+          { frameId }
+        );
+        if (frameData?.error) {
+          if (frameId === 0) throw new Error(frameData.error);
+          continue;
+        }
+        if (frameData) frameResults.push({ frameId, ...frameData });
+      } catch (error) {
+        if (frameId === 0) throw new Error(`Form extraction failed: ${error.message}`);
+      }
+    }
+    const topFrame = frameResults.find((frame) => frame.frameId === 0) ||
+      frameResults[0] || null;
+    const allFieldEntries = [];
+    const fieldFrames = new Map();
+    for (const frame of frameResults) {
+      for (const field of frame.fields || []) {
+        if (fieldFrames.has(field.id)) continue;
+        fieldFrames.set(field.id, frame.frameId);
+        allFieldEntries.push({ field, frameId: frame.frameId });
+      }
+    }
+    const allFields = allFieldEntries.map(({ field }) => field);
+    if (!allFields.length) throw new Error("No supported visible form fields were found.");
+    const topJobDescription = String(topFrame?.jobDescription || "").trim();
+    const longestFrameDescription = frameResults
+      .map((frame) => String(frame.jobDescription || "").trim())
+      .sort((left, right) => right.length - left.length)[0] || "";
+    const jobDescription = (
+      topJobDescription.length >= 200 ? topJobDescription : longestFrameDescription
+    ) || topJobDescription;
+    const metadataFrame = (topFrame?.company && topFrame?.role)
+      ? topFrame
+      : frameResults.find((frame) => frame.company || frame.role) || topFrame;
+    const extracted = {
+      fields: allFields,
+      jobDescription,
+      company: metadataFrame?.company || topFrame?.company || "",
+      role: metadataFrame?.role || topFrame?.role || "",
+      pageTitle: topFrame?.pageTitle || tab.title || "",
+      hasFileUpload: allFields.some((field) => ["file", "manual_upload"].includes(field.type)),
+    };
 
     const response = await fetch(`${backend}/api/plan`, {
       method: "POST",
@@ -127,33 +189,73 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       };
     }
     const actionsToApply = [...plan.actions, ...fileActions, ...manualActions];
-    const filled = await chrome.tabs.sendMessage(tab.id, {
-      type: "FILL_ACTIONS",
-      actions: actionsToApply.map((action) =>
+    const fieldsByFrame = new Map();
+    for (const { field, frameId } of allFieldEntries) {
+      if (!fieldsByFrame.has(frameId)) fieldsByFrame.set(frameId, []);
+      fieldsByFrame.get(frameId).push(field);
+    }
+    const actionsByFrame = new Map();
+    for (const action of actionsToApply) {
+      const frameId = fieldFrames.get(action.field_id) ?? 0;
+      if (!actionsByFrame.has(frameId)) actionsByFrame.set(frameId, []);
+      actionsByFrame.get(frameId).push(
         action.action_type === "file" ? { ...action, resumeFile } : action
-      ),
-      context: {
-        fields: extracted.fields,
-        resumeId: plan.selected_resume_id,
-        jobDescription: extracted.jobDescription,
-      },
-    });
-    if (filled?.error) throw new Error(`Form filling failed: ${filled.error}`);
+      );
+    }
+    const filledSummary = {
+      fieldIds: [],
+      manualUploadIds: [],
+      needsUserInputIds: [],
+      manualSelectionIds: [],
+    };
+    for (const [frameId, frameActions] of actionsByFrame.entries()) {
+      const frameFilled = await chrome.tabs.sendMessage(
+        tab.id,
+        {
+          type: "FILL_ACTIONS",
+          actions: frameActions,
+          context: {
+            fields: fieldsByFrame.get(frameId) || [],
+            resumeId: plan.selected_resume_id,
+            jobDescription: extracted.jobDescription,
+          },
+        },
+        { frameId }
+      );
+      if (frameFilled?.error) {
+        throw new Error(`Form filling failed in frame ${frameId}: ${frameFilled.error}`);
+      }
+      filledSummary.fieldIds.push(...(frameFilled?.fieldIds || []));
+      filledSummary.manualUploadIds.push(...(frameFilled?.manualUploadIds || []));
+      filledSummary.needsUserInputIds.push(...(frameFilled?.needsUserInputIds || []));
+      filledSummary.manualSelectionIds.push(...(frameFilled?.manualSelectionIds || []));
+    }
+    const filled = {
+      filled: new Set(filledSummary.fieldIds).size,
+      fieldIds: [...new Set(filledSummary.fieldIds)],
+      manualUploadIds: [...new Set(filledSummary.manualUploadIds)],
+      needsUserInputIds: [...new Set(filledSummary.needsUserInputIds)],
+      manualSelectionIds: [...new Set(filledSummary.manualSelectionIds)],
+    };
     const planned = new Map(actionsToApply.map((action) => [action.field_id, action]));
     const actions = extracted.fields.flatMap((field) => {
       const action = planned.get(field.id);
       if (!action && !field.already_filled) return [];
+      const manualSelection = filled.manualSelectionIds.includes(field.id);
       return [{
         ...(action || {}),
         field_id: field.id,
         label: field.label,
-        needs_review: action?.needs_review || false,
+        needs_review: Boolean(action?.needs_review || manualSelection),
         alreadyFilled: field.already_filled,
         applied: filled.fieldIds.includes(field.id),
         manualUpload: action?.action_type === "manual_upload" ||
           filled.manualUploadIds.includes(field.id),
         filename: action?.filename,
-        action_type: action?.action_type || "fill",
+        action_type: manualSelection ? "needs_user_input" : (action?.action_type || "fill"),
+        reason: manualSelection
+          ? `Could not automatically match "${action?.value ?? ""}". Please select it manually.`
+          : action?.reason,
       }];
     });
     const warnings = [...(plan.warnings || [])];
@@ -212,6 +314,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       historyRecordId,
       hasFileUpload: extracted.hasFileUpload,
       manualUploadIds: filled.manualUploadIds,
+      manualSelectionIds: filled.manualSelectionIds,
       savedAt: Date.now(),
     };
     await chrome.storage.session.set({

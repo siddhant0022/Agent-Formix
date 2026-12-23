@@ -18,6 +18,7 @@ const resultsBody = document.getElementById("results-body");
 const preferencesMessage = document.getElementById("preferences-message");
 const historyList = document.getElementById("history-list");
 const historyMessage = document.getElementById("history-message");
+let loadedPreferences = {};
 const preferenceFields = {
   open_to_relocate: "pref-relocate",
   willing_to_travel: "pref-travel",
@@ -377,6 +378,7 @@ async function loadPreferences() {
   const response = await fetch(`${backend}/api/preferences`);
   if (!response.ok) throw new Error(`Could not load preferences (${response.status}).`);
   const preferences = await response.json();
+  loadedPreferences = preferences;
   for (const [key, id] of Object.entries(preferenceFields)) {
     const element = document.getElementById(id);
     const value = preferences[key];
@@ -549,7 +551,7 @@ async function savePreferences(event) {
   button.disabled = true;
   preferencesMessage.textContent = "Saving preferences…";
   preferencesMessage.classList.remove("error");
-  const preferences = {};
+  const preferences = { ...loadedPreferences };
   for (const [key, id] of Object.entries(preferenceFields)) {
     const value = document.getElementById(id).value.trim();
     preferences[key] = ["tech_stack", "preferred_locations"].includes(key)
@@ -564,6 +566,7 @@ async function savePreferences(event) {
     });
     const result = await response.json();
     if (!response.ok) throw new Error(result.detail || `Save failed (${response.status}).`);
+    loadedPreferences = result;
     preferencesMessage.textContent = "Preferences saved on this device.";
   } catch (error) {
     preferencesMessage.textContent = error.message;

@@ -14,6 +14,7 @@ class FormField(BaseModel):
     value: str | bool | list[str] | None = None
     placeholder: str | None = None
     description: str = Field(default="", max_length=2000)
+    section_context: str = Field(default="", max_length=200)
     max_length: int | None = Field(default=None, ge=1)
     max_chars: int | None = Field(default=None, ge=1)
     max_words: int | None = Field(default=None, ge=1)
@@ -42,10 +43,16 @@ class ScreeningPreferences(BaseModel):
     english_proficiency_text: str | None = "Fluent / Native-level"
     availability_to_join: str | None = "Immediate"
     notice_period: str | None = None
+    phone_country_code: str | None = None
     legally_authorized_to_work: Literal["Yes", "No"] | None = "Yes"
     require_visa_sponsorship: Literal["Yes", "No"] | None = "No"
     night_shift: Literal["Yes", "No"] | None = None
     expected_role: str | None = None
+    gender: str | None = None
+    disability_status: str | None = "No, I do not have a disability"
+    veteran_status: str | None = "I am not a protected veteran"
+    previously_worked_here: Literal["Yes", "No"] | None = "No"
+    how_did_you_hear: str | None = "LinkedIn"
     tenth_percentage: str | None = None
     twelfth_percentage: str | None = None
     cgpa: str | None = None

@@ -131,6 +131,261 @@ def _match_option(candidate: Any, options: list[str]) -> str | None:
     return best_option if best_score >= 0.72 and best_score - second_score >= 0.08 else None
 
 
+def _name_parts(facts: dict[str, Any]) -> dict[str, str]:
+    first = facts.get("first_name") or facts.get("firstName")
+    last = facts.get("last_name") or facts.get("lastName") or facts.get("surname")
+    middle = facts.get("middle_name") if "middle_name" in facts else facts.get("middleName")
+    full = facts.get("full_name") or facts.get("name") or ""
+    tokens = [token for token in re.split(r"\s+", str(full).strip()) if token]
+    if not first and tokens:
+        first = tokens[0]
+    if not last and len(tokens) >= 2:
+        last = tokens[-1]
+    if middle is None and len(tokens) >= 3:
+        middle = " ".join(tokens[1:-1])
+    full_name = str(full).strip() or " ".join(
+        part for part in (str(first or ""), str(middle or ""), str(last or "")) if part
+    )
+    return {
+        "first": str(first or "").strip(),
+        "middle": str(middle or "").strip(),
+        "last": str(last or "").strip(),
+        "full": full_name,
+    }
+
+
+def _is_name_field(label: str) -> str | None:
+    if re.search(r"\b(full name|candidate name|applicant name|legal name)\b", label):
+        return "full"
+    if re.search(r"\b(first name|given name|firstname|forename)\b", label):
+        return "first"
+    if re.search(r"\b(last name|family name|surname|lastname)\b", label):
+        return "last"
+    if re.search(r"\b(middle name|middle initial|middlename)\b", label):
+        return "middle"
+    if label.strip() in {"name", "your name"}:
+        return "full"
+    return None
+
+
+_COUNTRY_NAME_ALIASES = {
+    "91": ("india",),
+    "1": ("united states", "usa", "u s a", "canada"),
+    "44": ("united kingdom", "uk", "great britain"),
+    "61": ("australia",),
+    "971": ("united arab emirates", "uae"),
+    "65": ("singapore",),
+    "49": ("germany",),
+    "33": ("france",),
+    "81": ("japan",),
+    "86": ("china",),
+    "64": ("new zealand",),
+    "353": ("ireland",),
+    "31": ("netherlands",),
+    "41": ("switzerland",),
+    "46": ("sweden",),
+}
+
+
+def _phone_parts(facts: dict[str, Any], preferences: dict[str, Any] | None = None) -> tuple[str, str]:
+    raw = str(
+        facts.get("phone") or facts.get("phone_number") or facts.get("mobile") or ""
+    ).strip()
+    explicit_code = (
+        facts.get("phone_country_code")
+        or facts.get("country_phone_code")
+        or (preferences or {}).get("phone_country_code")
+    )
+    code = str(explicit_code or "").strip()
+    if code and not code.startswith("+"):
+        code = f"+{code}"
+    number = ""
+    if raw:
+        match = re.match(r"^\s*(\+\d{1,3})[\s\-().]+(\d[\d\s\-().]{5,}\d)", raw)
+        if match:
+            code = code or match.group(1)
+            number = re.sub(r"\D", "", match.group(2))
+        elif raw.startswith("+"):
+            raw_digits = re.sub(r"\D", "", raw)
+            for candidate in sorted(_COUNTRY_NAME_ALIASES, key=len, reverse=True):
+                if raw_digits.startswith(candidate) and len(raw_digits) > len(candidate) + 5:
+                    code = code or f"+{candidate}"
+                    number = raw_digits[len(candidate):]
+                    break
+            if not number:
+                raw_digits = re.sub(r"\D", "", raw)
+                if len(raw_digits) > 10:
+                    code = code or f"+{raw_digits[:-10]}"
+                    number = raw_digits[-10:]
+                else:
+                    number = raw_digits
+        else:
+            number = re.sub(r"\D", "", raw)
+    if not number and facts.get("phone_number"):
+        number = re.sub(r"\D", "", str(facts.get("phone_number")))
+    return code, number
+
+
+def _is_phone_code_field(field: FormField) -> bool:
+    label = _normalize(f"{field.label} {field.placeholder or ''}")
+    if any(term in label for term in (
+        "country code", "country phone", "phone code", "dial code",
+        "country dialing", "calling code", "country dial code",
+    )):
+        return True
+    if field.options:
+        code_options = sum(
+            1 for option in field.options
+            if re.search(r"(?<!\d)\+\d{1,3}(?!\d)", option) or
+            "country" in _normalize(option)
+        )
+        if code_options >= max(1, len(field.options) // 2):
+            return True
+    return False
+
+
+def _is_phone_number_field(field: FormField) -> bool:
+    if _is_phone_code_field(field):
+        return False
+    label = _normalize(f"{field.label} {field.placeholder or ''}")
+    return any(term in label for term in (
+        "phone number", "mobile number", "telephone", "contact number",
+        "cell phone", "mobile phone", "phone",
+    ))
+
+
+def _match_phone_code(code: str, options: list[str]) -> str | None:
+    if not code or not options:
+        return None
+    normalized_code = _normalize(code)
+    digits = re.sub(r"\D", "", code)
+    exact = [option for option in options if _normalize(option) == normalized_code]
+    if exact:
+        return exact[0]
+    if digits:
+        for option in options:
+            option_digits = re.sub(r"\D", "", option)
+            if option_digits == digits:
+                return option
+            normalized_option = _normalize(option)
+            if any(alias in normalized_option for alias in _COUNTRY_NAME_ALIASES.get(digits, ())):
+                return option
+    return _match_option(code, options)
+
+
+def _first_dict_entry(value: Any) -> dict[str, Any]:
+    if isinstance(value, list):
+        return next((item for item in value if isinstance(item, dict)), {})
+    return value if isinstance(value, dict) else {}
+
+
+def _date_part_from_entries(
+    entries: Any, label: str, want_end: bool
+) -> str | None:
+    entry = _first_dict_entry(entries)
+    if not entry:
+        return None
+    keys = ("endDate", "end_date", "to", "completionDate", "end") if want_end else (
+        "startDate", "start_date", "from", "start"
+    )
+    for key in keys:
+        value = entry.get(key)
+        if value not in (None, ""):
+            return str(value)
+    duration = entry.get("duration") or entry.get("dates") or entry.get("period")
+    if duration:
+        parts = re.split(r"\s*(?:–|—|\s-\s|\bto\b)\s*", str(duration), maxsplit=1)
+        if len(parts) == 2:
+            return parts[1].strip() if want_end else parts[0].strip()
+        return str(duration).strip()
+    return None
+
+
+def _context_has(context: str, terms: tuple[str, ...]) -> bool:
+    return any(term in context for term in terms)
+
+
+def _contextual_static_value(field: FormField, facts: dict[str, Any]) -> tuple[bool, Any]:
+    label = _normalize(f"{field.label} {field.placeholder or ''}")
+    context = _normalize(field.section_context or "")
+    education = facts.get("education")
+    experience = facts.get("experience")
+    edu_entry = _first_dict_entry(education)
+    exp_entry = _first_dict_entry(experience)
+    education_context = _context_has(context, ("education", "academic", "school", "university", "college"))
+    experience_context = _context_has(context, ("experience", "employment", "work history", "professional", "career"))
+
+    if label in {"city", "town", "city town"} or label.endswith(" city") or label.startswith("city "):
+        if education_context and edu_entry:
+            city = edu_entry.get("city") or edu_entry.get("location")
+            if city not in (None, ""):
+                return True, str(city)
+        if (education_context or "address" in context or "personal" in context or "contact" in context):
+            location = facts.get("city") or facts.get("location")
+            if location not in (None, ""):
+                return True, str(location).split("/")[0].split(",")[0].strip()
+        return False, None
+
+    if education_context or any(term in label for term in ("school", "university", "college", "institution")):
+        if any(term in label for term in ("school", "university", "college", "institution")):
+            value = edu_entry.get("institution") or edu_entry.get("school") or edu_entry.get("university")
+            if value not in (None, ""):
+                return True, value
+        if "field of study" in label or "major" in label or "concentration" in label:
+            value = edu_entry.get("fieldOfStudy") or edu_entry.get("field_of_study") or edu_entry.get("major")
+            if value in (None, "") and edu_entry.get("degree"):
+                degree_text = str(edu_entry.get("degree"))
+                pieces = re.split(r"[,|–-]\s*", degree_text, maxsplit=1)
+                if len(pieces) == 2:
+                    value = pieces[1]
+            if value not in (None, ""):
+                return True, value
+        if label.strip() in {"degree", "degree type", "qualification", "education level"}:
+            degree = edu_entry.get("degree") or edu_entry.get("qualification")
+            if degree not in (None, ""):
+                return True, degree
+        if any(term in label for term in ("start date", "start", "from", "begin date")) and not any(
+            term in label for term in ("end", "completion", "finish")
+        ):
+            value = _date_part_from_entries(education, label, False)
+            if value:
+                return True, value
+        if any(term in label for term in ("end date", "completion", "graduate date", "finish date", "date to")) or (
+            label.strip() in {"end", "to"}
+        ):
+            value = _date_part_from_entries(education, label, True)
+            if value:
+                return True, value
+
+    if experience_context or any(term in label for term in ("company", "employer", "job title")):
+        if any(term in label for term in ("company", "employer")):
+            value = exp_entry.get("company") or exp_entry.get("employer") or exp_entry.get("organization")
+            if value not in (None, ""):
+                return True, value
+        if any(term in label for term in ("job title", "title", "position", "role")) and "expected" not in label:
+            value = exp_entry.get("title") or exp_entry.get("role") or exp_entry.get("position")
+            if value not in (None, ""):
+                return True, value
+        if label in {"location", "city", "job location", "work location"}:
+            value = exp_entry.get("location") or exp_entry.get("city")
+            if value not in (None, ""):
+                return True, value
+        if any(term in label for term in ("start date", "start", "from", "begin date")) and not any(
+            term in label for term in ("end", "completion", "finish")
+        ):
+            value = _date_part_from_entries(experience, label, False)
+            if value:
+                return True, value
+        if any(term in label for term in ("end date", "completion", "finish date", "date to")) or (
+            label.strip() in {"end", "to"}
+        ):
+            value = _date_part_from_entries(experience, label, True)
+            if value:
+                return True, value
+
+    return False, None
+
+
 def _rating_scale(field: FormField) -> int:
     label = _normalize(field.label)
     if re.search(r"\b(out of 10|1 to 10|1 10|10 point|scale of 10)\b", label):
@@ -196,6 +451,23 @@ def _screening_preference(
         return "cgpa", preferences.get("cgpa")
     if "graduation" in label and any(term in label for term in ("month", "year", "date")):
         return "graduation_month_year", preferences.get("graduation_month_year")
+    if re.search(r"\bgender\b", label) and "sexual" not in label:
+        return "gender", preferences.get("gender")
+    if "disability" in label:
+        return "disability_status", preferences.get("disability_status")
+    if "veteran" in label:
+        return "veteran_status", preferences.get("veteran_status")
+    if any(term in label for term in (
+        "previously worked", "worked here", "worked for us", "worked for this",
+        "previous employment", "previously employed", "former employee",
+        "current employee", "rehire",
+    )):
+        return "previously_worked_here", preferences.get("previously_worked_here")
+    if any(term in label for term in (
+        "how did you hear", "how did you find", "how did you learn",
+        "heard about", "how you heard", "referral source", "source of referral",
+    )):
+        return "how_did_you_hear", preferences.get("how_did_you_hear")
     return None
 
 
@@ -373,6 +645,9 @@ def map_static_fields(state: FillState) -> dict[str, Any]:
     preferences = state.get("screening_defaults", {})
     actions: list[PlannedAction] = []
     unresolved = []
+    has_phone_code_field = any(
+        _is_phone_code_field(candidate) for candidate in state["fields"]
+    )
     for field in state["fields"]:
         if field.already_filled or field.type.lower() in {"file", "manual_upload"}:
             continue
@@ -485,6 +760,76 @@ def map_static_fields(state: FillState) -> dict[str, Any]:
                 )
             )
             continue
+
+        name_part = _is_name_field(label)
+        if name_part:
+            name_value = _name_parts(facts).get(name_part)
+            if name_value:
+                if field.options:
+                    name_value = _match_option(name_value, field.options) or name_value
+                actions.append(
+                    PlannedAction(
+                        field_id=field.id,
+                        value=name_value,
+                        confidence=0.96,
+                        source="saved profile name",
+                        reason="Used the corresponding part of the candidate's saved name.",
+                    )
+                )
+                continue
+            if name_part == "middle":
+                continue
+
+        if _is_phone_code_field(field) or _is_phone_number_field(field):
+            phone_code, phone_number = _phone_parts(facts, preferences)
+            if _is_phone_code_field(field):
+                value = (
+                    _match_phone_code(phone_code, field.options)
+                    if field.options else phone_code
+                )
+                source = "saved phone country code"
+            else:
+                raw_phone = str(
+                    facts.get("phone") or facts.get("phone_number")
+                    or facts.get("mobile") or ""
+                ).strip()
+                value = (
+                    phone_number if has_phone_code_field else (raw_phone or phone_number)
+                )
+                if field.options and value:
+                    value = _match_option(str(value), field.options)
+                source = "saved phone number"
+            if value:
+                actions.append(
+                    PlannedAction(
+                        field_id=field.id,
+                        value=value,
+                        confidence=0.96,
+                        source=source,
+                        reason="Used the saved phone details in the matching format.",
+                    )
+                )
+                continue
+
+        if field.section_context:
+            contextual_used, contextual_value = _contextual_static_value(field, facts)
+            if contextual_used and contextual_value not in (None, ""):
+                if field.options:
+                    contextual_value = _match_option(
+                        str(contextual_value), field.options
+                    )
+                if contextual_value not in (None, ""):
+                    actions.append(
+                        PlannedAction(
+                            field_id=field.id,
+                            value=contextual_value,
+                            confidence=0.93,
+                            source="resume section details",
+                            reason="Matched this field to the corresponding resume section entry.",
+                        )
+                    )
+                    continue
+
         sensitive_reason = _sensitive_identifier_reason(label)
         if (
             state["categories"].get(field.id) == "open_ended"
