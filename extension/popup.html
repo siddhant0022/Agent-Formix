@@ -3,17 +3,17 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>AI Form-Filling Agent</title>
+    <title>Formix — AI Form & Application Copilot</title>
     <link rel="stylesheet" href="popup.css">
   </head>
   <body>
     <main class="app-shell">
       <header class="app-header">
-        <div class="brand-mark" aria-hidden="true">AF</div>
+        <div class="brand-mark" aria-hidden="true">F</div>
         <div class="brand-copy">
-          <span class="eyebrow">LOCAL AI ASSISTANT</span>
-          <h1>Form-Filling Agent</h1>
-          <p id="api-status" class="connection"><span class="status-dot"></span><span>Checking local backend…</span></p>
+          <span class="eyebrow">AI FORM COPILOT</span>
+          <h1>Formix</h1>
+          <p id="api-status" class="connection"><span class="status-dot"></span><span>Checking Formix backend…</span></p>
         </div>
       </header>
 
@@ -79,6 +79,22 @@
       </section>
 
       <section id="pane-preferences" class="tab-pane" role="tabpanel" aria-labelledby="tab-preferences" hidden>
+        <section class="backend-settings" aria-labelledby="backend-settings-title">
+          <div class="profile-settings-heading">
+            <div>
+              <span class="eyebrow">CONNECTION</span>
+              <h3 id="backend-settings-title">Backend Server URL</h3>
+            </div>
+          </div>
+          <label for="backend-url">Backend Server URL</label>
+          <input id="backend-url" type="url" spellcheck="false" placeholder="https://formix-api.onrender.com">
+          <div class="backend-presets">
+            <button id="backend-local-preset" class="mini-button" type="button">Local (8765)</button>
+            <button id="backend-render-preset" class="mini-button" type="button">Render Cloud</button>
+          </div>
+          <button id="save-backend-url" class="secondary-button" type="button">Save &amp; Test</button>
+          <p id="backend-status-message" class="message" role="status" aria-live="polite"></p>
+        </section>
         <div class="section-heading preference-heading">
           <div>
             <span class="eyebrow">CANDIDATE SETTINGS</span>
@@ -206,7 +222,7 @@
         <p id="history-message" class="message" role="status" aria-live="polite"></p>
         <div id="history-list" class="history-list" aria-live="polite"></div>
       </section>
-      <footer class="app-footer"><span class="footer-dot"></span>Stored locally · Gemini requests may be sent to Google</footer>
+      <footer class="app-footer"><span class="footer-dot"></span>Selected Formix backend · Gemini requests may be sent to Google</footer>
     </main>
     <script src="popup.js"></script>
   </body>

@@ -1,4 +1,5 @@
 import json
+import logging
 import re
 from datetime import datetime, timezone
 from pathlib import Path
@@ -12,6 +13,8 @@ from pypdf import PdfReader
 from .config import GEMINI_API_KEY, GEMINI_MODEL, PROFILES_FILE, RESUMES_DIR
 from .models import ResumeProfile, ScreeningPreferences
 from .vector_store import vector_store
+
+logger = logging.getLogger(__name__)
 
 
 def _read_store() -> dict[str, Any]:
@@ -66,6 +69,44 @@ def initialize_profile_store() -> None:
                 changed = True
     if changed:
         _write_store(store)
+
+
+def reconcile_resumes_from_disk() -> dict[str, int]:
+    """Restore profiles and embeddings for PDFs persisted in the repository."""
+    store = _read_store()
+    parsed = 0
+    indexed = 0
+    for path in sorted(RESUMES_DIR.glob("*.pdf")):
+        resume_id = path.stem
+        item = store["resumes"].get(resume_id)
+        try:
+            if item is None:
+                text, hyperlink_facts = _extract_pdf_text(path)
+                warnings: list[str] = []
+                facts = extract_facts(text, warnings)
+                facts.update(hyperlink_facts)
+                profile = ResumeProfile(
+                    id=resume_id,
+                    name=path.stem[:120],
+                    filename=path.name,
+                    uploaded_at=datetime.fromtimestamp(
+                        path.stat().st_mtime, tz=timezone.utc
+                    ).isoformat(),
+                    facts=facts,
+                    text=text,
+                    warnings=warnings,
+                )
+                store["resumes"][resume_id] = profile.model_dump()
+                _write_store(store)
+                parsed += 1
+            else:
+                profile = ResumeProfile.model_validate(item)
+            if vector_store.available and not vector_store.has_resume_embeddings(resume_id):
+                vector_store.add_resume(resume_id, profile.text)
+                indexed += 1
+        except Exception:
+            logger.exception("Unable to restore resume '%s' from disk.", resume_id)
+    return {"parsed": parsed, "indexed": indexed}
 
 
 def get_screening_preferences() -> ScreeningPreferences:

@@ -46,6 +46,13 @@ class ResumeVectorStore:
     def remove_resume(self, resume_id: str) -> None:
         self.collection.delete(where={"resume_id": resume_id})
 
+    def has_resume_embeddings(self, resume_id: str) -> bool:
+        result = self.collection.get(
+            where={"resume_id": resume_id},
+            limit=1,
+        )
+        return bool(result.get("ids"))
+
     def search(self, query: str, resume_id: str, limit: int = 5) -> list[str]:
         if not self.available or not query.strip():
             return []

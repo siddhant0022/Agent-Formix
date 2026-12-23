@@ -1,4 +1,6 @@
-const backend = "http://127.0.0.1:8765";
+const DEFAULT_API_BASE_URL = "http://127.0.0.1:8765";
+const RENDER_API_BASE_URL = "https://formix-api.onrender.com";
+let backend = DEFAULT_API_BASE_URL;
 const statusEl = document.getElementById("api-status");
 const countEl = document.getElementById("resume-count");
 const resumeSelect = document.getElementById("resume-select");
@@ -48,6 +50,58 @@ let selectedResumeId = "";
 let resumes = [];
 let lastResult = null;
 let backendConnected = false;
+
+function normalizeApiBaseUrl(value) {
+  const normalized = String(value || "").trim().replace(/\/+$/, "");
+  try {
+    const url = new URL(normalized);
+    if (!["http:", "https:"].includes(url.protocol)) throw new Error();
+    return url.origin;
+  } catch {
+    return "";
+  }
+}
+
+async function getApiBaseUrl() {
+  const { apiBaseUrl } = await chrome.storage.local.get("apiBaseUrl");
+  return normalizeApiBaseUrl(apiBaseUrl) || DEFAULT_API_BASE_URL;
+}
+
+function backendDisplayName(baseUrl) {
+  try {
+    return new URL(baseUrl).host;
+  } catch {
+    return baseUrl;
+  }
+}
+
+async function fetchApiStatus(baseUrl, onWake) {
+  const controller = new AbortController();
+  let timedOut = false;
+  const wakeTimer = setTimeout(() => onWake?.(), 3000);
+  const timeoutTimer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, 60000);
+  try {
+    const response = await fetch(`${baseUrl}/api/status`, {
+      signal: controller.signal,
+    });
+    const result = await response.json();
+    if (!response.ok) {
+      throw new Error(result.detail || `Backend returned ${response.status}.`);
+    }
+    return result;
+  } catch (error) {
+    if (timedOut) {
+      throw new Error("Formix server did not wake within 60 seconds.");
+    }
+    throw error;
+  } finally {
+    clearTimeout(wakeTimer);
+    clearTimeout(timeoutTimer);
+  }
+}
 
 function setMessage(text, isError = false) {
   messageEl.textContent = text;
@@ -334,21 +388,25 @@ async function loadPreferences() {
 }
 
 async function initialize() {
+  backend = await getApiBaseUrl();
+  document.getElementById("backend-url").value = backend;
   try {
-    const response = await fetch(`${backend}/api/status`);
-    if (!response.ok) throw new Error(`Backend returned ${response.status}.`);
-    const status = await response.json();
+    const status = await fetchApiStatus(backend, () => {
+      statusEl.querySelector("span:last-child").textContent =
+        "Waking up Formix server on Render...";
+    });
     backendConnected = true;
     statusEl.classList.add("is-connected");
     statusEl.querySelector("span:last-child").textContent = status.gemini_configured
-      ? "127.0.0.1:8765 · Gemini ready"
-      : "127.0.0.1:8765 · Gemini not configured";
+      ? `${backendDisplayName(backend)} · Gemini ready`
+      : `${backendDisplayName(backend)} · Gemini not configured`;
     await loadResumes();
     await restoreLastResult();
   } catch (error) {
     backendConnected = false;
     statusEl.classList.add("is-error");
-    statusEl.querySelector("span:last-child").textContent = "Backend offline · 127.0.0.1:8765";
+    statusEl.querySelector("span:last-child").textContent =
+      `Backend offline · ${backendDisplayName(backend)}`;
     setMessage(error.message, true);
     fillButton.disabled = true;
     return;
@@ -400,7 +458,7 @@ function uploadResume(file) {
     }
   };
   request.onerror = () => {
-    setMessage("Resume upload failed. Check that the local backend is running.", true);
+    setMessage("Resume upload failed. Check that the Formix backend is running.", true);
     uploadProgress.hidden = true;
   };
   request.send(form);
@@ -441,6 +499,48 @@ async function deleteResume(resume) {
   } catch (error) {
     setMessage(error.message, true);
   }
+}
+
+async function saveBackendUrl() {
+    const input = document.getElementById("backend-url");
+    const button = document.getElementById("save-backend-url");
+    const statusMessage = document.getElementById("backend-status-message");
+    const baseUrl = normalizeApiBaseUrl(input.value);
+    if (!baseUrl) {
+      statusMessage.textContent = "Enter a valid http:// or https:// backend URL.";
+      statusMessage.classList.add("error");
+      return;
+    }
+    button.disabled = true;
+    statusMessage.classList.remove("error");
+    statusMessage.textContent = "Testing Formix connection…";
+    try {
+      await chrome.storage.local.set({ apiBaseUrl: baseUrl });
+      backend = baseUrl;
+      input.value = baseUrl;
+      const status = await fetchApiStatus(baseUrl, () => {
+        statusMessage.textContent = "Waking up Formix server on Render...";
+      });
+      backendConnected = true;
+      statusEl.classList.remove("is-error");
+      statusEl.classList.add("is-connected");
+      statusEl.querySelector("span:last-child").textContent = status.gemini_configured
+        ? `${backendDisplayName(baseUrl)} · Gemini ready`
+        : `${backendDisplayName(baseUrl)} · Gemini not configured`;
+      statusMessage.textContent = "Formix backend connected.";
+      await loadResumes();
+      await loadPreferences();
+    } catch (error) {
+      backendConnected = false;
+      statusEl.classList.add("is-error");
+      statusEl.querySelector("span:last-child").textContent =
+        `Backend offline · ${backendDisplayName(baseUrl)}`;
+      statusMessage.textContent = error.message;
+      statusMessage.classList.add("error");
+      fillButton.disabled = true;
+    } finally {
+      button.disabled = false;
+    }
 }
 
 async function savePreferences(event) {
@@ -517,6 +617,15 @@ document.getElementById("tab-resumes").addEventListener("click", () => setActive
 document.getElementById("tab-preferences").addEventListener("click", () => setActiveTab("preferences"));
 document.getElementById("tab-history").addEventListener("click", () => setActiveTab("history"));
 document.getElementById("download-history-csv").addEventListener("click", downloadHistoryCsv);
+document.getElementById("save-backend-url").addEventListener("click", saveBackendUrl);
+document.getElementById("backend-local-preset").addEventListener("click", () => {
+  document.getElementById("backend-url").value = DEFAULT_API_BASE_URL;
+  saveBackendUrl();
+});
+document.getElementById("backend-render-preset").addEventListener("click", () => {
+  document.getElementById("backend-url").value = RENDER_API_BASE_URL;
+  saveBackendUrl();
+});
 document.getElementById("results-toggle").addEventListener("click", (event) => {
   const collapsed = results.classList.toggle("is-collapsed");
   resultsBody.hidden = collapsed;

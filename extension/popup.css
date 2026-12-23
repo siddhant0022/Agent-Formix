@@ -416,6 +416,41 @@ a.history-meta:hover { color: var(--gold-bright); text-decoration: underline; }
 .preference-heading { margin-bottom: 5px; }
 .preference-mark { color: var(--gold-bright); font-size: 20px; }
 .section-note { margin-bottom: 12px; color: var(--muted); font-size: 10px; }
+.backend-settings {
+  margin-bottom: 16px;
+  padding: 11px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: rgba(23,26,33,.72);
+}
+.backend-settings label {
+  display: block;
+  margin-bottom: 5px;
+  color: #c4c8d0;
+  font-size: 10px;
+  font-weight: 600;
+}
+.backend-settings input {
+  width: 100%;
+  height: 33px;
+  padding: 6px 8px;
+  border: 1px solid rgba(212,175,55,.17);
+  border-radius: 7px;
+  outline: none;
+  background: #171a21;
+  color: var(--text);
+  font-size: 11px;
+}
+.backend-settings input:focus {
+  border-color: var(--gold);
+  box-shadow: 0 0 0 2px rgba(212,175,55,.1);
+}
+.backend-presets {
+  display: flex;
+  gap: 6px;
+  margin-top: 8px;
+}
+.backend-presets .mini-button { flex: 1; }
 .profile-settings {
   margin-top: 16px;
   padding: 11px;

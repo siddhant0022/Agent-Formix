@@ -560,13 +560,14 @@
       : element;
     target.style.outline = "2px solid #f59e0b";
     target.style.outlineOffset = "3px";
-    target.title = message;
-    target.setAttribute("aria-description", message);
+    const formixMessage = `Formix: ${message}`;
+    target.title = formixMessage;
+    target.setAttribute("aria-description", formixMessage);
     if (!target.querySelector("[data-ff-manual-upload-badge]")) {
       const badge = document.createElement("span");
       badge.setAttribute("data-ff-manual-upload-badge", "");
-      badge.textContent = message;
-      badge.title = message;
+      badge.textContent = `Formix · ${message}`;
+      badge.title = formixMessage;
       badge.style.cssText = "display:block;width:max-content;max-width:100%;margin:4px 0;padding:6px 10px;border:1px solid rgba(212,175,55,.55);border-radius:8px;background:#171a21;color:#f5c84c;font:600 12px/1.4 Inter,-apple-system,Segoe UI,sans-serif;box-shadow:0 6px 18px rgba(15,17,21,.25);transition:opacity .2s ease;position:relative;z-index:2147483647";
       target.prepend(badge);
     }
@@ -579,14 +580,14 @@
       : element;
     target.style.outline = `2px solid ${color}`;
     target.style.outlineOffset = "2px";
-    target.title = action.reason || "AI suggestion — please review before continuing.";
+    target.title = `Formix: ${action.reason || "AI suggestion — please review before continuing."}`;
     target.setAttribute("aria-description", target.title);
     if (target.querySelector("[data-ff-review-badge]")) return;
     const badge = document.createElement("span");
     badge.setAttribute("data-ff-review-badge", "");
     badge.textContent = action.action_type === "needs_user_input"
-      ? `Needs your input: ${action.reason}`
-      : "AI draft · please review";
+      ? `Formix · Needs your input: ${action.reason}`
+      : "Formix · AI draft · please review";
     badge.style.cssText = `display:block;width:max-content;max-width:100%;margin:4px 0;padding:5px 9px;border:1px solid ${color};border-radius:8px;background:#171a21;color:${color};font:600 12px/1.4 Inter,-apple-system,Segoe UI,sans-serif;box-shadow:0 6px 18px rgba(15,17,21,.25);transition:opacity .2s ease;position:relative;z-index:2147483647`;
     target.prepend(badge);
   }
@@ -597,7 +598,7 @@
     button.type = "button";
     button.setAttribute("data-ff-regenerate", "");
     button.textContent = "↻ Regenerate";
-    button.title = "Generate a different answer grounded in the selected resume.";
+    button.title = "Formix — generate a different answer grounded in the selected resume.";
     button.style.cssText = "display:inline-flex;align-items:center;gap:5px;margin:6px 0;padding:5px 9px;border:1px solid rgba(212,175,55,.55);border-radius:999px;background:#171a21;color:#f5c84c;font:600 12px/1.3 Inter,-apple-system,Segoe UI,sans-serif;cursor:pointer;box-shadow:0 4px 14px rgba(15,17,21,.24)";
     let currentAnswer = String(action.value || "");
     button.addEventListener("click", async () => {

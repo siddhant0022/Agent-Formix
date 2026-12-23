@@ -1,11 +1,17 @@
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, Response
 from pydantic import ValidationError
-import re
 
 from . import application_manager, resume_manager
-from .config import BACKEND_HOST, BACKEND_PORT, GEMINI_API_KEY, MAX_RESUME_BYTES, RESUMES_DIR
+from .config import (
+    ALLOWED_ORIGINS,
+    BACKEND_HOST,
+    BACKEND_PORT,
+    GEMINI_API_KEY,
+    MAX_RESUME_BYTES,
+    RESUMES_DIR,
+)
 from .graph import fill_graph, regenerate_field_answer
 from .jd_matcher import select_resume_with_score
 from .models import (
@@ -21,37 +27,53 @@ from .models import (
 )
 
 app = FastAPI(
-    title="AI Form-Filling Agent",
+    title="Formix API",
     version="1.0.0",
-    description="Local resume-grounded form planning API. It never submits forms.",
+    description="Resume-grounded form planning API. It never submits forms.",
 )
-resume_manager.initialize_profile_store()
+
+configured_origins = [
+    origin.strip()
+    for origin in ALLOWED_ORIGINS.split(",")
+    if origin.strip()
+]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[],
-    allow_origin_regex=r"^(chrome-extension://[a-p]{32}|http://(localhost|127\.0\.0\.1)(:\d+)?)$",
-    allow_methods=["GET", "POST", "PUT", "DELETE"],
-    allow_headers=["Content-Type"],
+    allow_origins=["*"] if "*" in configured_origins else configured_origins,
+    allow_origin_regex=(
+        r"^chrome-extension://[a-z0-9-]+$|"
+        r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$"
+    ),
+    allow_methods=["*"],
+    allow_headers=["*"],
 )
 
-@app.middleware("http")
-async def reject_untrusted_origins(request, call_next):
-    origin = request.headers.get("origin")
-    allowed = r"^(chrome-extension://[a-p]{32}|http://(localhost|127\.0\.0\.1)(:\d+)?)$"
-    if origin and not re.fullmatch(allowed, origin):
-        return JSONResponse(status_code=403, content={"detail": "Origin not allowed."})
-    return await call_next(request)
+
+@app.on_event("startup")
+def startup() -> None:
+    resume_manager.initialize_profile_store()
+    resume_manager.reconcile_resumes_from_disk()
 
 
-@app.get("/api/status")
-def status() -> dict[str, object]:
+def service_status() -> dict[str, object]:
     resumes, _ = resume_manager.list_resumes()
     return {
+        "service": "Formix API",
         "status": "ok",
         "gemini_configured": bool(GEMINI_API_KEY),
         "resume_count": len(resumes),
         "message": "Gemini is configured." if GEMINI_API_KEY else "Set GEMINI_API_KEY for semantic matching and generated answers.",
     }
+
+
+@app.get("/")
+def root() -> dict[str, object]:
+    return service_status()
+
+
+@app.get("/api/status")
+def status() -> dict[str, object]:
+    return service_status()
 
 
 @app.get("/api/resumes", response_model=ResumeListResponse)

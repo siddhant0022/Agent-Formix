@@ -1,4 +1,16 @@
-const BACKEND = "http://127.0.0.1:8765";
+const DEFAULT_API_BASE_URL = "http://127.0.0.1:8765";
+
+async function getApiBaseUrl() {
+  const { apiBaseUrl } = await chrome.storage.local.get("apiBaseUrl");
+  const normalized = String(apiBaseUrl || "").trim().replace(/\/+$/, "");
+  try {
+    const url = new URL(normalized);
+    if (!["http:", "https:"].includes(url.protocol)) throw new Error();
+    return url.origin;
+  } catch {
+    return DEFAULT_API_BASE_URL;
+  }
+}
 
 function toBase64(buffer) {
   const bytes = new Uint8Array(buffer);
@@ -18,7 +30,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message.type === "REGENERATE_FIELD") {
     (async () => {
       if (!sender.tab?.id) throw new Error("The originating form tab is no longer available.");
-      const response = await fetch(`${BACKEND}/api/regenerate-field`, {
+      const backend = await getApiBaseUrl();
+      const response = await fetch(`${backend}/api/regenerate-field`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -37,6 +50,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message.type !== "FILL_CURRENT_FORM") return false;
 
   (async () => {
+    const backend = await getApiBaseUrl();
     const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
     if (!tab?.id) throw new Error("No active tab is available.");
     if (!tab.url || !/^https?:/.test(tab.url)) {
@@ -47,7 +61,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (extracted?.error) throw new Error(`Form extraction failed: ${extracted.error}`);
     if (!extracted?.fields?.length) throw new Error("No supported visible form fields were found.");
 
-    const response = await fetch(`${BACKEND}/api/plan`, {
+    const response = await fetch(`${backend}/api/plan`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -98,7 +112,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     let resumeFile;
     if (fileActions.length) {
       const fileResponse = await fetch(
-        `${BACKEND}/api/resumes/${encodeURIComponent(plan.selected_resume_id)}/file`
+        `${backend}/api/resumes/${encodeURIComponent(plan.selected_resume_id)}/file`
       );
       if (!fileResponse.ok) {
         throw new Error(`Could not retrieve the selected resume (${fileResponse.status}).`);
@@ -163,7 +177,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         (action.action_type === "file" && !action.applied)
       ).length;
       try {
-        const historyResponse = await fetch(`${BACKEND}/api/applications`, {
+        const historyResponse = await fetch(`${backend}/api/applications`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({

@@ -15,6 +15,7 @@ GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
 GEMINI_EMBEDDING_MODEL = os.getenv(
     "GEMINI_EMBEDDING_MODEL", "models/gemini-embedding-001"
 )
+ALLOWED_ORIGINS = os.getenv("ALLOWED_ORIGINS", "*").strip()
 BACKEND_HOST = os.getenv("BACKEND_HOST", "127.0.0.1")
 BACKEND_PORT = int(os.getenv("BACKEND_PORT", "8765"))
 MAX_RESUME_BYTES = 15 * 1024 * 1024

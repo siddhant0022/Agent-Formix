@@ -2,7 +2,7 @@ __pycache__/
 *.py[cod]
 .venv/
 .env
-backend/data/resumes/*.pdf
+backend/.env
 backend/data/chroma_db/*
 !backend/data/chroma_db/.gitkeep
 backend/data/profiles.json
